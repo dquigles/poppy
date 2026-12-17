@@ -59,6 +59,8 @@ nonisolated struct Config: Codable, Sendable {
     var copyOnSelect = false
     /// Quit asks first while an agent is working or waiting (DESIGN §4). Default true.
     var confirmQuit = true
+    /// Updates download by themselves and install when no agent is busy (DESIGN §12.4). Default true.
+    var autoUpdate = true
     /// Act on Selection's hotkey (DESIGN §9.14); none by default.
     var actHotkey = ""
     /// When finished Act on Selection sessions close (DESIGN §9.14).
@@ -113,6 +115,7 @@ nonisolated struct Config: Codable, Sendable {
         cursorBlink = (try? c.decodeIfPresent(Bool.self, forKey: .cursorBlink)) ?? true
         copyOnSelect = (try? c.decodeIfPresent(Bool.self, forKey: .copyOnSelect)) ?? false
         confirmQuit = (try? c.decodeIfPresent(Bool.self, forKey: .confirmQuit)) ?? true
+        autoUpdate = (try? c.decodeIfPresent(Bool.self, forKey: .autoUpdate)) ?? true
         actHotkey = (try? c.decodeIfPresent(String.self, forKey: .actHotkey)) ?? ""
         actCleanup = (try? c.decodeIfPresent(ActCleanup.self, forKey: .actCleanup)) ?? .next
         actEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .actEnabled)) ?? !actHotkey.isEmpty

@@ -22,7 +22,7 @@ struct ConfigTests {
         #expect(config.inactiveOpacity == 0.5)
         #expect(config.terminalFont == nil && config.terminalFontSize == 13 && config.terminalOpacity == 0.8)
         #expect(config.terminalTheme == .dark && config.cursorStyle == .block && config.cursorBlink)
-        #expect(!config.copyOnSelect && config.confirmQuit)
+        #expect(!config.copyOnSelect && config.confirmQuit && config.autoUpdate)
         #expect(config.actHotkey == "" && !config.actEnabled && config.actCleanup == .next)
         #expect(config.sendHotkey == "" && !config.sendEnabled)
         #expect(!config.introShown)

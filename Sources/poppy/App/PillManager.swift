@@ -634,6 +634,12 @@ final class PillManager: NSObject {
         allSessions.filter { $0.status == .working || $0.status == .waiting }.count
     }
 
+    /// A downloaded update may relaunch Poppy now (DESIGN §12.4): no agent working or
+    /// waiting, and no panel open (nobody is in the middle of using it).
+    var isQuietForUpdate: Bool {
+        busySessionCount == 0 && !pills.contains { $0.state == .expanded }
+    }
+
     func setHotkeyTarget(_ target: HotkeyTarget) {
         guard target != config.hotkeyTarget else { return }
         config.hotkeyTarget = target

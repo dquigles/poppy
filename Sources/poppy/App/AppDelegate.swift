@@ -54,7 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         manager.statusItem = statusItem
         if AppVariant.isDev { debugHook = DebugHook(manager: manager, act: act) }
         if Updater.isAvailable {
-            updater = Updater()
+            updater = Updater(automatic: manager.config.autoUpdate) { [weak manager] in
+                manager?.isQuietForUpdate ?? false
+            }
             manager.updater = updater
         }
         for request in pendingRequests { manager.apply(request) }
