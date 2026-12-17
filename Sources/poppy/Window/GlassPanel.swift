@@ -158,8 +158,18 @@ final class GlassPanel: NSPanel {
         onResignKey?()
     }
 
+    /// ⌘X, ⌘Z and ⌘⇧Z.
+    private static func editAction(_ key: String?, shift: Bool) -> Selector? {
+        switch (key, shift) {
+        case ("x", false): #selector(NSText.cut(_:))
+        case ("z", false): Selector(("undo:"))
+        case ("z", true): Selector(("redo:"))
+        default: nil
+        }
+    }
+
     /// Poppy is never the active app and has no main menu, so menu key
-    /// equivalents never fire. Route Cmd-C/V/A to the first responder, ⌘, to the settings page, and ⌘T/⌘W/⌘1–9 to the sessions (DESIGN §6.2).
+    /// equivalents never fire. Route Cmd-C/V/A (and ⌘X/⌘Z/⌘⇧Z) to the first responder, ⌘, to the settings page, and ⌘T/⌘W/⌘1–9 to the sessions (DESIGN §6.2).
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // ⌘ shortcuts (e.g. ⌘V into a permission prompt) are covered by the key guard too.
         if ignoringKeys { return true }
@@ -171,6 +181,13 @@ final class GlassPanel: NSPanel {
         if modifiers == [.command] || modifiers == [.command, .shift],
            let step = Self.zoomSteps[event.charactersIgnoringModifiers ?? ""] {
             onZoom?(step)
+            return true
+        }
+        // Edit keys a web page uses (DESIGN §9.18); the terminal has no cut or undo, so
+        // they fall through to it unchanged.
+        if modifiers == [.command] || modifiers == [.command, .shift],
+           let action = Self.editAction(event.charactersIgnoringModifiers?.lowercased(), shift: modifiers.contains(.shift)),
+           NSApp.sendAction(action, to: nil, from: self) {
             return true
         }
         guard modifiers == [.command] else {

@@ -51,7 +51,7 @@ nonisolated enum StatusHooks {
         case .codex: return insertAfterExecutable(command, "resume " + id)
         case .antigravity: return insertAfterExecutable(command, "--conversation " + id)
         case .opencode: return insertAfterExecutable(command, "--session " + id)
-        case .shell, .other: return nil
+        case .shell, .web, .other: return nil
         }
     }
 
@@ -85,7 +85,7 @@ nonisolated enum StatusHooks {
         case .opencode:
             let config = directory(fromEnvironment: "XDG_CONFIG_HOME") ?? home.appendingPathComponent(".config")
             writeIfChanged(opencodePlugin, to: config.appendingPathComponent("opencode/plugins/poppy-status.ts"))
-        case .shell, .other:
+        case .shell, .web, .other:
             break
         }
         return command

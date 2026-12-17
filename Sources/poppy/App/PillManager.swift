@@ -740,7 +740,7 @@ final class PillManager: NSObject {
         let ordered = (recent.map { [$0] } ?? []) + pills.filter { $0 !== recent }
         for pill in ordered {
             if let session = pill.allSessions.first(where: { session in
-                session.workingDirectory == directory && (command.map { AgentCatalog.same($0, session.command) } ?? true)
+                !(session is WebSession) && session.workingDirectory == directory && (command.map { AgentCatalog.same($0, session.command) } ?? true)
             }) { return (pill, session) }
         }
         return nil

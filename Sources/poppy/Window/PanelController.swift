@@ -234,7 +234,10 @@ final class PanelController: NSObject {
         expandedView.header.onFold = { [weak self] in self?.collapse() }
         expandedView.header.onTitleClick = { [weak self] view in self?.showDirectoryMenu(from: view) }
         settings.onChange = { [weak self] change in self?.manager.applySetting(change) }
-        panel.onZoom = { [weak self] step in self?.manager.zoomTerminal(step) }
+        panel.onZoom = { [weak self] step in
+            guard let self else { return }
+            if let web = session as? WebSession { web.zoom(step) } else { manager.zoomTerminal(step) }
+        }
         glass.onHoverChange = { [weak self] in self?.updateFade() }
         settings.onAutoOpen = { [weak self] key, on in
             self?.setAutoOpen(key, on)
@@ -565,9 +568,10 @@ final class PanelController: NSObject {
         var sessionConfig = config
         sessionConfig.command = command
         sessionConfig.cwd = Config.abbreviate(directory)
-        let new = TerminalSession(config: sessionConfig, startCommand: startCommand, conversationID: conversation)
+        let new = Harness(command: command) == .web ? WebSession(config: sessionConfig)
+            : TerminalSession(config: sessionConfig, startCommand: startCommand, conversationID: conversation)
         new.customName = name
-        new.defaultName = uniqueName(Self.directoryName(new.workingDirectory), for: new)
+        new.defaultName = uniqueName(Self.defaultName(for: new), for: new)
         wire(new)
         return new
     }
@@ -584,6 +588,37 @@ final class PanelController: NSObject {
             if let self, wired === session { usage.setAgentModel(model) }
         }
         wired.onConversationChange = { [weak self] in self?.manager.saveLayout() }
+        if let web = wired as? WebSession {
+            web.onNavigate = { [weak self, weak web] in
+                if let self, let web { webSessionNavigated(web) }
+            }
+        }
+    }
+
+    /// The folder's name, or a web session's site (DESIGN §9.18).
+    private static func defaultName(for named: TerminalSession) -> String {
+        (named as? WebSession)?.siteName ?? directoryName(named.workingDirectory)
+    }
+
+    /// A web session's page changed: its default name follows the site, and the layout keeps the URL.
+    private func webSessionNavigated(_ web: WebSession) {
+        if Self.baseName(web.defaultName) != web.siteName {
+            web.defaultName = uniqueName(web.siteName, for: web)
+            sessionsChanged()
+        }
+        if web === session { expandedView.header.setPath(headerPath) }
+        manager.saveLayout()
+    }
+
+    /// "github.com 2" -> "github.com": a numbered default name still matches its site.
+    private static func baseName(_ name: String) -> String {
+        guard let space = name.lastIndex(of: " "), Int(name[name.index(after: space)...]) != nil else { return name }
+        return String(name[..<space])
+    }
+
+    /// The header's path: the folder, or a web session's site.
+    private var headerPath: String {
+        (session as? WebSession)?.siteName ?? Config.abbreviate(workingDirectory)
     }
 
     /// `base`, or "base 2", "base 3"… (the lowest free number) if another session anywhere
@@ -845,7 +880,7 @@ final class PanelController: NSObject {
     /// The pill's logo, the header and the usage meter follow the selected session.
     private func selectionChanged() {
         pillView.update(harness: Harness(command: session.command), title: agentConfig.pillTitle)
-        expandedView.header.setPath(Config.abbreviate(workingDirectory))
+        expandedView.header.setPath(headerPath)
         usage.setCommand(session.command)
         usage.setAgentModel(session.agentModel)
         if settingsShown { refreshSettings() }
@@ -1025,6 +1060,7 @@ final class PanelController: NSObject {
         leaving.onModelChange = nil
         leaving.onConversationChange = nil
         leaving.onViewReplaced = nil
+        (leaving as? WebSession)?.onNavigate = nil
         if ending { leaving.terminateChild(reap: true) }
         leaving.detach()
         if autoOpenedSession == leaving.id { autoOpenedFor = nil }
@@ -1122,6 +1158,10 @@ final class PanelController: NSObject {
         terminal.target = self
         terminal.image = HarnessLogo.image(for: .shell, points: 16)
         menu.addItem(terminal)
+        let web = NSMenuItem(title: "Web", action: #selector(newWebSession), keyEquivalent: "")
+        web.target = self
+        web.image = HarnessLogo.image(for: .web, points: 16)
+        menu.addItem(web)
         menu.addItem(.separator())
         let folder = NSMenuItem(title: "New Session in Folder…", action: #selector(newSessionInFolder), keyEquivalent: "")
         folder.target = self
@@ -1136,6 +1176,11 @@ final class PanelController: NSObject {
 
     @objc private func newTerminalSession() {
         newSession(command: ShellEnvironment.terminalCommand)
+    }
+
+    /// A web session with an empty address field to type a site into (DESIGN §9.18).
+    @objc private func newWebSession() {
+        newSession(command: WebAddress.commandName)
     }
 
     @objc private func newSessionInFolder() {
@@ -2181,6 +2226,10 @@ final class PanelController: NSObject {
     /// changed, none otherwise; both are saved (`command`, `cwd`) as the defaults for the
     /// next launch and new sessions (DESIGN §9.5, §9.8).
     private func changeAgent(command: String, directory: String) {
+        guard !(session is WebSession) else {
+            appLog("agent: a web session keeps its page; open a new session for an agent")
+            return
+        }
         let commandChanged = !AgentCatalog.same(command, session.command)
         let directoryChanged = directory != workingDirectory
         guard commandChanged || directoryChanged else { return }

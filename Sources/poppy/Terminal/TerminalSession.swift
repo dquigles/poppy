@@ -3,7 +3,7 @@ import AppKit
 
 /// One agent: its terminal view and child process, command, folder, status and name
 /// (DESIGN §9, §7.17). The view stays alive while the session isn't selected.
-final class TerminalSession {
+class TerminalSession {
     let id = UUID()
     /// Set by the user (Rename); nil means `defaultName`, which follows the folder.
     var customName: String?

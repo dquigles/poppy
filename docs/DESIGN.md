@@ -1063,6 +1063,18 @@ The user asked for a stripped-down Act on Selection: a hotkey that only puts the
 - **Settings:** a Send Selection card after Act on Selection's: a switch for `sendEnabled` (off, the hotkey's combo is kept but not registered, the Hotkey row dimmed) and Hotkey. Its permissions are Act on Selection's (Check Permissions… there). In the intro's Hotkeys page under Act on Selection, and turning it on shows the permissions page (§9.15).
 - **Logging:** `send: started in <app>`, `send: selection, <n> characters` or `send: screenshot`; never the text.
 
+### 9.18 Web sessions
+The user asked to put any website in a pill, next to the agents (e.g. claude.ai instead of Claude Desktop). Another app's real window can't be put in Poppy's panel (no cross-process window embedding; Accessibility docking can't stack it with the panel or follow it across Spaces), so a session can show a web page instead of a terminal.
+
+- **Model:** `WebSession` is a `TerminalSession` subclass (`Terminal/WebSession.swift`), so the sidebar, ⌘1–9, rename, close, dragging between pills (§7.19) and the saved layout work unchanged. Its terminal parts stay idle: no process, no status hooks (always idle, never auto-opens), no usage meter, no resume.
+- **Command:** `poppy-web <url>` (`WebAddress`): `Harness.web` (SF Symbol `globe`, "Web"). `command` follows the page's current URL, so `SavedSession.command` keeps it without a new field; at launch the page reloads. An older Poppy would try to run `poppy-web` and fail in that session only.
+- **New:** ＋'s ⌄ menu has Web after Terminal: a session with an empty address field focused. ⌘T in a web session opens another at the same URL.
+- **View** (`WebPageView`): a 34 pt bar (back, forward, reload, address field) over a `WKWebView` in the default (persistent) website data store, shared by all web sessions. The address takes a URL (`https://` added; `http://` for localhost and 127.0.0.1) or else searches DuckDuckGo. The URL is watched with KVO, so in-page navigation counts.
+- **Name and header:** the default name is the site's host without `www.` ("Web" before anything loads), numbered like folder names, and follows the site as it changes; the header path shows it too.
+- **Keys** (§6.2): ⌘X, ⌘Z and ⌘⇧Z go to the first responder (cut:, undo:, redo:) when it takes them, else on as before. ⌘+/⌘–/⌘0 zoom the page instead of the terminal font. ⌘L focuses the address, ⌘R reloads, ⌘[ / ⌘] go back and forward. Restart is reload.
+- **Links and files:** a link that opens a new window opens in the default browser; a script's `window.open` (often a sign-in) loads in the session. `<input type=file>` shows an open panel the way the folder picker does (§9.8).
+- **Not supported:** agent or folder changes (logged and ignored), paste from Send Selection or a pill drop (logged; dropping onto the page works), JavaScript alerts, microphone and camera, web notifications, passkeys. Google sign-in is blocked in embedded web views by Google; email sign-in works.
+
 ## 10. Liquid Glass (`GlassBackgroundView`)
 
 `GlassBackgroundView: NSView` has `var cornerRadius: CGFloat` (its `didSet` forwards the value to the backing view) and `let contentView = NSView()`. `PillView` and `ExpandedView` are added to `contentView`.

@@ -3,7 +3,7 @@ import AppKit
 /// The agent CLI Poppy is running, detected from the command (DESIGN §7.11).
 /// Drives the pill logo.
 nonisolated enum Harness: Sendable {
-    case claude, codex, antigravity, opencode, shell, other
+    case claude, codex, antigravity, opencode, shell, web, other
 
     /// From the command's first word, e.g. "/usr/local/bin/claude --x" -> .claude.
     /// Aliases and wrappers (e.g. "npx …") are `.other`.
@@ -16,6 +16,7 @@ nonisolated enum Harness: Sendable {
         case "codex": self = .codex
         case "agy": self = .antigravity  // not "antigravity": likely the IDE's launcher
         case "opencode": self = .opencode
+        case WebAddress.commandName: self = .web  // a web session (DESIGN §9.18)
         case "sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu": self = .shell  // a plain terminal
         default: self = .other
         }
@@ -28,6 +29,7 @@ nonisolated enum Harness: Sendable {
         case .antigravity: "Antigravity"
         case .opencode: "opencode"
         case .shell: "Terminal"
+        case .web: "Web"
         case .other: "Poppy"
         }
     }
@@ -58,17 +60,18 @@ enum HarnessLogo {
         case .codex: "codex"
         case .antigravity: "antigravity"
         case .opencode: "opencode"
-        case .shell: nil  // SF Symbol `terminal`
+        case .shell, .web: nil  // SF Symbols `terminal`, `globe`
         case .other: "poppy"  // unrecognized CLIs
         }
     }
 
     /// Template logo sized `points` × `points`; `.other` is the Poppy logo, `.shell` the
-    /// SF Symbol `terminal`.
+    /// SF Symbol `terminal` and `.web` `globe`.
     static func image(for harness: Harness, points: CGFloat) -> NSImage {
         guard let name = fileName(for: harness) else {
             let config = NSImage.SymbolConfiguration(pointSize: points * 0.75, weight: .regular)
-            let image = NSImage(systemSymbolName: "terminal", accessibilityDescription: harness.displayName)?
+            let symbol = harness == .web ? "globe" : "terminal"
+            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: harness.displayName)?
                 .withSymbolConfiguration(config) ?? NSImage()
             image.isTemplate = true
             return image

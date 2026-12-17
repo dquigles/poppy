@@ -483,6 +483,24 @@ def close_selected_selects_neighbour():
 
 
 @test
+def web_sessions():
+    """web sessions (§9.18): named after the site, keep their URL, no status file"""
+    s = cmd("new", command="poppy-web https://example.com/", directory=A)
+    web = s["sessions"][-1]
+    check("named after the site", web["name"] == "example.com", web["name"])
+    check("header is the site name", s["header"] == "example.com", s["header"])
+    check("command keeps the URL", web["command"] == "poppy-web https://example.com/", web["command"])
+    check("no status file", web["statusFile"] == "", web["statusFile"])
+    check("shown", web["shown"], summary(s))
+    s = cmd("new", command="poppy-web", directory=A)
+    blank = s["sessions"][-1]
+    check("an empty one is 'Web'", blank["name"] == "Web" and blank["command"] == "poppy-web", str(blank))
+    cmd("close", index=index_of(s, blank["id"]))
+    s = cmd("close", index=index_of(state(), web["id"]))
+    check("closed", by_id(s, web["id"]) is None, summary(s))
+
+
+@test
 def exited_agent_keeps_row():
     """an agent that exits on its own keeps its row"""
     s = cmd("new", command="exit 3", directory=A)
