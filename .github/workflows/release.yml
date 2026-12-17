@@ -54,3 +54,25 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" build/dist/Poppy-*.dmg build/dist/appcast.xml \
             --title "Poppy ${GITHUB_REF_NAME#v}" --generate-notes
+      # The Homebrew cask (github.com/dquigles/homebrew-tap) follows the release: its version
+      # and the DMG's sha256 (DESIGN §12.5). Needs HOMEBREW_TAP_TOKEN, a token that can push
+      # to that repo; without it the step only warns.
+      - name: Update the Homebrew cask
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN isn't set; the Homebrew cask wasn't updated"
+            exit 0
+          fi
+          version="${GITHUB_REF_NAME#v}"
+          sha=$(shasum -a 256 "build/dist/Poppy-$version.dmg" | cut -d' ' -f1)
+          tap="$RUNNER_TEMP/homebrew-tap"
+          git clone -q "https://x-access-token:$TAP_TOKEN@github.com/dquigles/homebrew-tap.git" "$tap"
+          cd "$tap"
+          sed -i '' -E "s/^  version \".*\"/  version \"$version\"/; s/^  sha256 \".*\"/  sha256 \"$sha\"/" Casks/poppy.rb
+          if git diff --quiet; then echo "cask already at $version"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qam "Update Poppy to $version"
+          git push -q origin HEAD
+          echo "cask updated to $version ($sha)"

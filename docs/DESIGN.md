@@ -1299,8 +1299,9 @@ The user asked for updates in the downloaded Poppy (2026-10-28). `Updater` (`App
 2. `notarytool store-credentials poppy-notary` from `APPLE_ID`, `NOTARY_PASSWORD` (an app-specific password) and the team ID `BKRJX365JM`, into that keychain.
 3. `POPPY_VERSION=<tag without v> ./scripts/release.sh` with `SPARKLE_PRIVATE_KEY`.
 4. `gh release create <tag>` with the DMG and `appcast.xml`, title "Poppy <version>", GitHub's generated notes.
+5. The Homebrew cask (`Casks/poppy.rb` in github.com/dquigles/homebrew-tap, `brew install --cask dquigles/tap/poppy`) gets the new `version` and the DMG's `sha256`, committed and pushed as github-actions[bot] with `HOMEBREW_TAP_TOKEN` (a fine-grained token with Contents read and write on that repo only). Without the secret the step warns and the release still succeeds. The cask has `auto_updates true`, so Homebrew leaves updating an installed Poppy to Sparkle (§12.4).
 
-The five secrets are set by the user (`gh secret set`); Claude may not write secrets.
+The secrets are set by the user (`gh secret set`); Claude may not write secrets. The five for signing and notarizing, plus `HOMEBREW_TAP_TOKEN` (added 2026-12-17).
 
 ## 13. Milestones (each builds and runs on its own)
 
