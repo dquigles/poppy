@@ -168,9 +168,10 @@ nonisolated enum ClaudeUsage {
         return UsageReport(short: short, long: long, fetchedAt: now)
     }
 
-    /// "Current session: 72% used · resets Sep 30 at 2:59pm (America/Chicago)" (U+00B7).
+    /// "Current session: 4% used · 16m of 5h · resets Dec 27 at 10:50pm (America/Chicago)" (U+00B7).
+    /// Older Claude Code has no "16m of 5h"; anything between "used" and "resets" is skipped.
     private static let linePattern = try! NSRegularExpression(
-        pattern: "^(Current session|Current week \\(all models\\)): (\\d+)% used(?: \u{00B7} resets (.+))?$")
+        pattern: "^(Current session|Current week \\(all models\\)): (\\d+)% used(?:.*? \u{00B7} resets (.+))?")
 
     /// The first stdout line that is the print-mode result (dotfiles may print other lines first).
     private static func result(in output: Data) -> [String: Any]? {

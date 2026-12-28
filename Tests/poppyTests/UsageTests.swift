@@ -75,6 +75,27 @@ struct UsageTests {
         #expect(report.short?.resetsAt != nil && report.long?.resetsAt != nil)
     }
 
+    /// Claude Code 2.1.358 put the elapsed time between the percentage and the reset.
+    @Test func claudeLimitLinesWithElapsedTime() throws {
+        let text = """
+        You are currently using your subscription to power your Claude Code usage
+
+        Current session: 4% used · 16m of 5h · resets Sep 30 at 10:50pm (America/Chicago)
+        Current week (all models): 3% used · day 3 of 7 · resets Jan 1, 2027 at 5am (America/Chicago)
+        """
+        let report = try ClaudeUsage.report(fromText: text, now: now)
+        #expect(report.short?.usedPercent == 4 && report.long?.usedPercent == 3)
+        #expect(components(report.short?.resetsAt, "America/Chicago")
+                == DateComponents(year: 2026, month: 9, day: 30, hour: 22, minute: 50))
+        #expect(components(report.long?.resetsAt, "America/Chicago")
+                == DateComponents(year: 2027, month: 1, day: 1, hour: 5, minute: 0))
+    }
+
+    @Test func claudeLineWithElapsedTimeButNoReset() throws {
+        let report = try ClaudeUsage.report(fromText: "Current session: 3% used · 16m of 5h", now: now)
+        #expect(report.short?.usedPercent == 3 && report.short?.resetsAt == nil)
+    }
+
     @Test func claudeLineWithoutAResetStillCounts() throws {
         let report = try ClaudeUsage.report(fromText: "Current session: 3% used", now: now)
         #expect(report.short?.usedPercent == 3 && report.short?.resetsAt == nil && report.long == nil)
