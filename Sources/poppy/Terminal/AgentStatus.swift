@@ -34,6 +34,13 @@ nonisolated enum StatusHooks {
     /// names are guessed from the `agy` binary, not seen in a hook's input).
     static let antigravityInvocationCommand = #"[ -f "$POPPY_STATUS_FILE" ] || exit 0; printf %s working > "$POPPY_STATUS_FILE"; i=$(cat); m=$(printf %s "$i" | grep -o '"modelName":"[^"]*"' | head -n 1 | cut -d '"' -f 4); [ -n "$m" ] && printf %s "$m" > "$POPPY_STATUS_FILE.model"; c=$(printf %s "$i" | grep -E -o '"(conversationId|conversation_id|cascadeId)" *: *"[^"]*"' | head -n 1 | sed -E 's/.*"([^"]*)"$/\1/'); [ -n "$c" ] && printf %s "$c" > "$POPPY_STATUS_FILE.conversation"; exit 0"#
 
+    /// Claude's Stop hook: "done", and in a thread its input first (it has the last message,
+    /// DESIGN §9.19), so the report is there when "done" is.
+    static let stopCommand = #"[ -f "$POPPY_STATUS_FILE" ] || exit 0; [ -n "$POPPY_THREAD" ] && cat > "$POPPY_STATUS_FILE.report"; printf %s done > "$POPPY_STATUS_FILE"; exit 0"#
+
+    /// Claude's SessionStart hook: its output is context for Claude (DESIGN §9.19).
+    static let threadsCommand = #"[ -n "$POPPY_THREADS" ] && cat "$POPPY_THREADS"; exit 0"#
+
     /// Marker of the conversation entry in shared config files (Codex).
     static let conversationMarker = "POPPY_STATUS_FILE.conversation"
 
@@ -93,7 +100,7 @@ nonisolated enum StatusHooks {
 
     /// A directory from Poppy's own environment; empty counts as unset, and a leading `~`
     /// is expanded. (A value exported only in the shell's dotfiles isn't seen here.)
-    private static func directory(fromEnvironment key: String) -> URL? {
+    static func directory(fromEnvironment key: String) -> URL? {
         guard var value = ProcessInfo.processInfo.environment[key], !value.isEmpty else { return nil }
         if value == "~" || value.hasPrefix("~/") { value = NSHomeDirectory() + value.dropFirst() }
         return URL(fileURLWithPath: value)
@@ -159,13 +166,15 @@ nonisolated enum StatusHooks {
                                                                 ["type": "command", "command": conversationCommand]]]
         return ["hooks": [
             // Not "compact": SessionStart also fires after auto-compaction, mid-turn.
-            "SessionStart": [entry("startup|resume|clear", .idle)],
+            "SessionStart": [entry("startup|resume|clear", .idle),
+                             ["matcher": "startup|resume|clear|compact|fork",
+                              "hooks": [["type": "command", "command": threadsCommand]]]],
             "UserPromptSubmit": [prompt],
             "PreToolUse": [entry(".*", .working)],
             "PostToolUse": [entry(".*", .working)],
             "Notification": [entry("permission_prompt", .waiting)],
             "PermissionRequest": [entry(".*", .waiting)],
-            "Stop": [entry(".*", .done)],
+            "Stop": [["matcher": ".*", "hooks": [["type": "command", "command": stopCommand]]]],
         ]]
     }
 

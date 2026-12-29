@@ -196,6 +196,7 @@ old_origin = {"x": 400, "y": 300}
 with open(STATE, "w") as f:
     json.dump({"pillOrigin": old_origin, "pillDiameter": 44, "expandedSize": {"width": 760, "height": 480}}, f)
 s = launch()
+cmd("chats", directory=os.path.join(TMP, "no-chats"))  # not the user's own (DESIGN §7.22)
 print(f"Poppy Dev: {summary(s)}\nfolders: {TMP}\n")
 D = 44
 

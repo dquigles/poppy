@@ -174,6 +174,11 @@ final class PanelController: NSObject {
             let name = each.name?.trimmingCharacters(in: .whitespacesAndNewlines)
             sessions.append(makeSession(command: each.command, directory: Config.normalize(resolved.resolvedWorkingDirectory),
                                         name: name?.isEmpty == false ? name : nil, conversation: each.conversation))
+            if let id = each.id.flatMap(UUID.init(uuidString:)) { sessions[sessions.count - 1].id = id }
+            sessions[sessions.count - 1].parentID = each.parent.flatMap(UUID.init(uuidString:))
+            sessions[sessions.count - 1].branch = each.branch
+            sessions[sessions.count - 1].threadTask = each.task
+            sessions[sessions.count - 1].isParentChat = each.isParentChat == true
         }
         selectedIndex = min(max(saved.selected ?? 0, 0), sessions.count - 1)
         sessionsChanged()  // the sidebar first, so the agents start at their final width
@@ -444,6 +449,7 @@ final class PanelController: NSObject {
 
     private func statusChanged(_ changed: TerminalSession, _ status: AgentStatus) {
         sessionsChanged()  // only the pill and the rows show status; the menu bar icon never changes
+        if status == .done { manager.refreshChats() }  // Claude may have titled the conversation
         if pendingAutoOpenSession == changed.id, pendingAutoOpen != status { pendingAutoOpen = nil }
         // A waiting auto-open collapses only on the first status after it, and only if
         // that's "working" (the user answered). Anything else (e.g. a denied prompt ending
@@ -467,9 +473,12 @@ final class PanelController: NSObject {
         case .waiting:
             if config.autoOpenOnInput { autoOpen(changed, for: .waiting) } else { appLog("auto-open: off for input") }
         case .done:
+            manager.threads.turnEnded(changed)
             usage.refresh(.event, command: changed.command)  // a turn just used some
             if changed === session, state == .expanded, panel.isKeyWindow, !settingsShown {
                 changed.markDoneSeen()  // the user is looking at it
+            } else if changed.parentID != nil {
+                appLog("auto-open: not for a finished thread")
             } else if config.autoOpenOnDone {
                 autoOpen(changed, for: .done)
             } else {
@@ -587,7 +596,16 @@ final class PanelController: NSObject {
         wired.onModelChange = { [weak self, weak wired] model in
             if let self, wired === session { usage.setAgentModel(model) }
         }
-        wired.onConversationChange = { [weak self] in self?.manager.saveLayout() }
+        wired.onConversationChange = { [weak self, weak wired] in
+            guard let self, let wired else { return }
+            if wired.conversationID == nil, wired.chatTitle != nil {  // restarted: a new conversation
+                wired.chatTitle = nil
+                wired.defaultName = uniqueName(Self.defaultName(for: wired), for: wired)
+                sessionsChanged()
+            }
+            manager.saveLayout()
+            manager.refreshChats()
+        }
         if let web = wired as? WebSession {
             web.onNavigate = { [weak self, weak web] in
                 if let self, let web { webSessionNavigated(web) }
@@ -635,6 +653,12 @@ final class PanelController: NSObject {
     private func wireSessionControls() {
         let sidebar = expandedView.sidebar
         sidebar.onSelect = { [weak self] index in self?.sessionClicked(index) }
+        sidebar.onOpenChat = { [weak self] id in self?.openChat(id) }
+        sidebar.onToggleGroup = { [weak self] key in self?.manager.toggleFolder(key) }
+        sidebar.onShowMore = { [weak self] key in
+            self?.foldersShowingAll.insert(key)
+            self?.sessionsChanged()
+        }
         sidebar.onClose = { [weak self] index in
             guard let self, sessions.indices.contains(index) else { return }
             closeSession(sessions[index])
@@ -659,8 +683,9 @@ final class PanelController: NSObject {
             closeSession(session)
         }
         panel.onSelectSession = { [weak self] index in
-            guard let self, !sessionKeysBlocked, sessions.indices.contains(index) else { return }
-            select(index)
+            guard let self, !sessionKeysBlocked else { return }
+            let shown = sidebarGroups.flatMap(\.sessions)  // ⌘1–9 count the rows as they show
+            if shown.indices.contains(index) { select(shown[index]) }
         }
     }
 
@@ -693,7 +718,9 @@ final class PanelController: NSObject {
                   pinned: pinned ? true : nil,
                   sessions: savedSessions.map {
                       SavedSession(command: $0.command, cwd: Config.abbreviate($0.workingDirectory), name: $0.customName,
-                                   conversation: $0.conversationID)
+                                   conversation: $0.conversationID, id: $0.id.uuidString,
+                                   parent: $0.parentID?.uuidString, branch: $0.branch, task: $0.threadTask,
+                                   isParentChat: $0.isParentChat ? true : nil)
                   })
     }
 
@@ -721,7 +748,12 @@ final class PanelController: NSObject {
     }
 
     private var urgentStatus: AgentStatus {
-        sessions.map(\.status).max { Self.urgency($0) < Self.urgency($1) } ?? .idle
+        sessions.map(Self.pillStatus).max { Self.urgency($0) < Self.urgency($1) } ?? .idle
+    }
+
+    /// A finished thread reports to its chat, not to the user: only its row shows it.
+    private static func pillStatus(_ session: TerminalSession) -> AgentStatus {
+        session.parentID != nil && session.status == .done ? .idle : session.status
     }
 
     /// The pill is going away (its last session closed): end every agent, take it off screen.
@@ -834,10 +866,13 @@ final class PanelController: NSObject {
     /// ＋, ⌘T, New Session: a new session in this pill, selected and shown; by default with
     /// the selected one's agent and folder. `show: false` only adds it (selected or not).
     private func newSession(command: String? = nil, directory: String? = nil, show: Bool = true, select selects: Bool = true,
-                            name: String? = nil, startCommand: String? = nil, transient: Bool = false) {
+                            name: String? = nil, startCommand: String? = nil, transient: Bool = false,
+                            conversation: String? = nil, parentChat: Bool = false) {
         let new = makeSession(command: command ?? session.command, directory: directory ?? workingDirectory,
-                              name: name, startCommand: startCommand)
+                              name: name, startCommand: startCommand, conversation: conversation)
         new.isTransient = transient
+        new.isParentChat = parentChat
+        new.chatTitle = conversation.flatMap { id in manager.chats.first { $0.id == id }?.title }
         sessions.append(new)
         appLog("session: new \"\(new.name)\" (\(sessions.count) sessions)")
         sessionsChanged()  // the sidebar first, so the new agent starts at its final width
@@ -864,6 +899,7 @@ final class PanelController: NSObject {
         appLog("session: selected \"\(session.name)\"")
         selectionChanged()
         saveState()
+        manager.unfoldFolder(sidebarKey(session))
         expandedView.sidebar.reveal(index)
         guard state == .expanded else { return }
         if !settingsShown, expandedView.confirmView == nil, let view = session.focusView { panel.makeFirstResponder(view) }
@@ -875,6 +911,57 @@ final class PanelController: NSObject {
         guard !isAnimating else { return }
         closeSettings()
         select(index)
+    }
+
+    // MARK: Folders and chats (DESIGN §7.22)
+
+    /// Folders whose chats all show ("Show N more"), until Poppy quits.
+    private var foldersShowingAll: Set<String> = []
+
+    /// The index of a thread's chat, while it's in this pill.
+    private func chatIndex(_ thread: TerminalSession) -> Int? {
+        thread.parentID.flatMap { id in sessions.firstIndex { $0.id == id } }
+    }
+
+    /// A chat's new thread, unseen, under it. Its agent starts now.
+    func addThread(of chat: TerminalSession, command: String, startCommand: String, directory: String, name: String,
+                   branch: String?, task: String) -> TerminalSession {
+        let new = makeSession(command: command, directory: directory, name: name, startCommand: startCommand)
+        new.parentID = chat.id
+        new.branch = branch
+        new.threadTask = task
+        sessions.append(new)
+        appLog("session: new thread \"\(name)\" of \"\(chat.name)\" (\(sessions.count) sessions)")
+        sessionsChanged()
+        new.attach(to: expandedView.contentHost)
+        new.detach()
+        saveState()
+        return new
+    }
+
+    private func sidebarKey(_ keyed: TerminalSession) -> String {
+        if let index = chatIndex(keyed) { return sidebarKey(sessions[index]) }
+        return keyed is WebSession ? SidebarGroup.web : SidebarGroup.key(for: keyed.workingDirectory)
+    }
+
+    private var sidebarGroups: [SidebarGroup] {
+        SidebarGroup.build(sessionKeys: sessions.map(sidebarKey), parents: sessions.map(chatIndex), chats: manager.chats,
+                           collapsed: manager.collapsedFolders, showingAll: foldersShowingAll)
+    }
+
+    /// With 2+ sessions, or a recent chat to go back to.
+    private var showsSidebar: Bool { sessions.count > 1 || sidebarGroups.contains { !$0.chats.isEmpty } }
+
+    /// The chats or the folded folders changed.
+    func chatsChanged() {
+        sessionsChanged()
+    }
+
+    /// A past chat's row: resumed in a new session, in its folder.
+    private func openChat(_ id: String) {
+        guard !isAnimating, let chat = manager.chats.first(where: { $0.id == id }) else { return }
+        newSession(command: manager.claudeCommand, directory: chat.directory, conversation: id,
+                   parentChat: manager.parentChats.contains(id))
     }
 
     /// The pill's logo, the header and the usage meter follow the selected session.
@@ -892,20 +979,22 @@ final class PanelController: NSObject {
     private func sessionsChanged() {
         let multiple = sessions.count > 1
         let urgent = urgentStatus
-        let needYou = sessions.filter { $0.status == .waiting || $0.status == .done }.count
+        let needYou = sessions.map(Self.pillStatus).filter { $0 == .waiting || $0 == .done }.count
         pillView.setStatus(urgent, sessionName: multiple ? session.name : nil, selected: session.status, needYou: needYou)
         expandedView.header.setTitle(session.name)
         expandedView.sidebar.isRail = sidebarRail
         // While a pill hovers over a panel with one session, the sidebar is only a preview
         // (`previewSidebar`); its real width comes with the drop.
-        if multiple || dropPreviewCount == 0 {
-            expandedView.setSidebarWidth(multiple ? shownSidebarWidth : 0)
+        if showsSidebar || dropPreviewCount == 0 {
+            expandedView.setSidebarWidth(showsSidebar ? shownSidebarWidth : 0)
         }
         expandedView.sidebar.update(sessions.map { each in
             SidebarItem(name: each.name, harness: Harness(command: each.command), status: each.status,
-                        label: Self.label(for: each))
+                        label: Self.label(for: each) + (each.isParentChat ? ", parent chat" : ""),
+                        isThread: chatIndex(each) != nil,
+                        isParentChat: each.isParentChat && Harness(command: each.command) == .claude)
         } + Array(repeating: SidebarItem.placeholder(), count: dropPreviewCount),
-           selected: selectedIndex, canClose: canCloseSession,
+           groups: sidebarGroups, selected: selectedIndex, canClose: canCloseSession,
            hidden: hiddenRowSession.flatMap { hidden in sessions.firstIndex { $0 === hidden } })
         manager.updateMenuBarIcon()
     }
@@ -925,7 +1014,7 @@ final class PanelController: NSObject {
         let count = state == .expanded ? count : 0
         guard count != dropPreviewCount else { return }
         dropPreviewCount = count
-        if sessions.count == 1 { expandedView.previewSidebar(count > 0 ? shownSidebarWidth : 0) }
+        if !showsSidebar { expandedView.previewSidebar(count > 0 ? shownSidebarWidth : 0) }
         sessionsChanged()
     }
 
@@ -1045,6 +1134,7 @@ final class PanelController: NSObject {
     private func removeSession(_ closing: TerminalSession) {
         guard let index = sessions.firstIndex(where: { $0 === closing }) else { return }
         appLog("session: closed \"\(closing.name)\"")
+        manager.threads.closed(closing)
         guard sessions.count > 1 else {
             manager.remove(self)  // ends the agent too
             return
@@ -1090,7 +1180,8 @@ final class PanelController: NSObject {
         closeSettings()
         panel.makeKeyAndOrderFront(nil)
         renamingSession = sessions[index].id
-        if sessions.count > 1, !sidebarRail {
+        if showsSidebar, !sidebarRail {
+            manager.unfoldFolder(sidebarKey(sessions[index]))
             expandedView.sidebar.beginRename(at: index)
         } else {
             select(index)
@@ -1154,6 +1245,13 @@ final class PanelController: NSObject {
             item.isEnabled = installed
             menu.addItem(item)
         }
+        if canStartParentChat {
+            let parent = NSMenuItem(title: "Parent Chat", action: #selector(newParentChat), keyEquivalent: "")
+            parent.target = self
+            parent.image = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: nil)
+            parent.toolTip = "A Claude chat that gives its work to threads"
+            menu.addItem(parent)
+        }
         let terminal = NSMenuItem(title: "Terminal", action: #selector(newTerminalSession), keyEquivalent: "")
         terminal.target = self
         terminal.image = HarnessLogo.image(for: .shell, points: 16)
@@ -1172,6 +1270,20 @@ final class PanelController: NSObject {
     @objc private func newSessionWithAgent(_ sender: NSMenuItem) {
         guard menuAgents.indices.contains(sender.tag) else { return }
         newSession(command: menuAgents[sender.tag].command)
+    }
+
+    /// Threads need Claude, its hooks and the bundled app (DESIGN §9.19).
+    private var canStartParentChat: Bool {
+        config.threads && config.statusHooks && ThreadController.parentInstructionsPath != nil
+            && agents.profiles(for: agentConfig).contains {
+                Harness(command: $0.command) == .claude && agents.isInstalled($0) ?? true
+            }
+    }
+
+    /// Claude with the selected session's command if that's Claude, in its folder.
+    @objc private func newParentChat() {
+        newSession(command: Harness(command: session.command) == .claude ? session.command : manager.claudeCommand,
+                   parentChat: true)
     }
 
     @objc private func newTerminalSession() {
@@ -1211,7 +1323,8 @@ final class PanelController: NSObject {
     /// follows the mouse, and a pill under it is highlighted.
     private func rowDragMoved() {
         guard let dragged = draggedSession else { return }
-        let slot = expandedView.sidebar.rowSlot(atScreen: DragPointer.location)
+        let slot = expandedView.sidebar.rowSlot(atScreen: DragPointer.location,
+                                                 dragging: sessions.firstIndex { $0 === dragged } ?? -1)
         if let slot { moveSession(dragged, to: slot) }
         manager.rowDragMoved(from: self, overSidebar: slot != nil, rowFrame: rowScreenFrame(of: dragged))
     }
@@ -1228,8 +1341,18 @@ final class PanelController: NSObject {
         guard let from = sessions.firstIndex(where: { $0 === moving }), from != slot,
               sessions.indices.contains(slot) else { return }
         let selected = session
-        sessions.remove(at: from)
-        sessions.insert(moving, at: slot)
+        let key = sidebarKey(moving)
+        if sidebarKey(sessions[slot]) == key {
+            // Only its folder's places are reordered, so the folders keep their order.
+            let places = sessions.indices.filter { sidebarKey(sessions[$0]) == key }
+            var members = places.map { sessions[$0] }
+            members.remove(at: places.firstIndex(of: from) ?? 0)
+            members.insert(moving, at: places.firstIndex(of: slot) ?? 0)
+            for (place, member) in zip(places, members) { sessions[place] = member }
+        } else {
+            sessions.remove(at: from)
+            sessions.insert(moving, at: slot)
+        }
         selectedIndex = sessions.firstIndex { $0 === selected } ?? 0
         appLog("session: moved \"\(moving.name)\" to row \(slot + 1)")
         sessionsChanged()
@@ -1329,6 +1452,7 @@ final class PanelController: NSObject {
         switch command.op {
         case "state": break
         case "new": newSession(command: command.command, directory: command.directory)
+        case "newParent": newSession(command: command.command, directory: command.directory, parentChat: true)
         case "click": guard valid else { return "no session \(index)" }; sessionClicked(index)
         case "cmdT": panel.onNewSession?()
         case "cmdW": panel.onCloseSession?()
@@ -1355,6 +1479,13 @@ final class PanelController: NSObject {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { typed.pressReturn() }  // after the paste lands
             }
         case "rail": toggleSidebarRail()
+        case "openChat":
+            guard let id = command.name, manager.chats.contains(where: { $0.id == id }) else { return "no such chat" }
+            openChat(id)
+        case "toggleFolder": manager.toggleFolder(command.directory ?? SidebarGroup.noFolder)
+        case "showMore":
+            foldersShowingAll.insert(command.directory ?? SidebarGroup.noFolder)
+            sessionsChanged()
         case "drag":
             // A scripted mouse drag, step by step (key: rowBegin, rowMove, rowEnd, pillMove,
             // pillEnd), at x, y; the steps run the same code as the mouse's.
@@ -1530,6 +1661,10 @@ final class PanelController: NSObject {
             "rail": sidebarRail,
             "sidebarScrolls": { expandedView.sidebar.layoutSubtreeIfNeeded(); return expandedView.sidebar.scrolls }(),
             "selected": selectedIndex,
+            "groups": sidebarGroups.map { group -> [String: Any] in
+                ["title": group.title, "sessions": group.sessions, "chats": group.chats.map(\.title),
+                 "more": group.more, "folded": group.isCollapsed]
+            },
             "header": expandedView.header.shownTitle,
             "pill": ["status": pillView.shownStatus.rawValue, "badge": pillView.badgeCount,
                      "label": pillView.toolTip ?? ""],
@@ -1546,6 +1681,9 @@ final class PanelController: NSObject {
                     "id": each.id.uuidString,
                     "name": each.name,
                     "custom": each.customName != nil,
+                    "parent": each.parentID?.uuidString ?? "",
+                    "branch": each.branch ?? "",
+                    "parentChat": each.isParentChat,
                     "command": each.command,
                     "directory": each.workingDirectory,
                     "status": each.status.rawValue,

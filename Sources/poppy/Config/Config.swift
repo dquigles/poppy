@@ -27,6 +27,8 @@ nonisolated struct Config: Codable, Sendable {
     var agents: [AgentProfile]?
     /// Install status hooks for the agent (DESIGN §9.6). Default true.
     var statusHooks = true
+    /// Chats can start threads (DESIGN §9.19).
+    var threads = true
     /// Auto-open when the agent needs input / is done (DESIGN §7.15). Default false.
     var autoOpenOnInput = false
     var autoOpenOnDone = false
@@ -93,6 +95,7 @@ nonisolated struct Config: Codable, Sendable {
         hotkey = try c.decodeIfPresent(String.self, forKey: .hotkey) ?? Self.defaultHotkey
         // Flags: a wrong type falls back to the default instead of failing the whole file.
         statusHooks = (try? c.decodeIfPresent(Bool.self, forKey: .statusHooks)) ?? true
+        threads = (try? c.decodeIfPresent(Bool.self, forKey: .threads)) ?? true
         autoOpenOnInput = (try? c.decodeIfPresent(Bool.self, forKey: .autoOpenOnInput)) ?? false
         autoOpenOnDone = (try? c.decodeIfPresent(Bool.self, forKey: .autoOpenOnDone)) ?? false
         autoOpenFocus = (try? c.decodeIfPresent(Bool.self, forKey: .autoOpenFocus)) ?? true
@@ -330,6 +333,13 @@ nonisolated struct SavedSession: Codable, Sendable {
     var name: String?
     /// The agent's conversation id, as its hooks reported it.
     var conversation: String?
+    /// The session's id, and for a thread its chat's id and its branch (DESIGN §9.19).
+    var id: String?
+    var parent: String?
+    var branch: String?
+    var task: String?
+    /// A parent chat; written only when true.
+    var isParentChat: Bool?
 }
 
 /// One pill of the saved layout (DESIGN §8.2).
@@ -356,6 +366,10 @@ nonisolated struct PanelState: Codable, Sendable {
     var expandedSize: SavedSize?
     /// Working directories, most recent first (DESIGN §9.8); absolute paths.
     var recentDirectories: [String]?
+    /// Sidebar folders the user folded (DESIGN §7.22).
+    var collapsedFolders: [String]?
+    /// Conversations of parent chats, so a past one reopens as one (DESIGN §9.19).
+    var parentChats: [String]?
 
     static func load() -> PanelState {
         guard let data = try? Data(contentsOf: ConfigPaths.state) else { return PanelState() }

@@ -85,6 +85,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 act?.handle(url)
                 continue
             }
+            // `poppy-thread` from a chat (DESIGN §9.19).
+            if ThreadRequest.isRequestFile(url) {
+                manager?.threads.handle(url)
+                continue
+            }
             guard LaunchRequest.isRequestFile(url) else {
                 appLog("open request ignored (not a poppy command request): \(url.path)")
                 continue

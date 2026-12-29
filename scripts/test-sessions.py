@@ -10,7 +10,7 @@ Fake agents are `cat` in throwaway folders, so no real agent is started.
 Usage: ./scripts/dev.sh && ./scripts/test-sessions.py
 Poppy Dev briefly takes the keyboard while a test needs its panel focused.
 """
-import json, os, signal, sys, tempfile, time, uuid
+import json, os, signal, subprocess, sys, tempfile, time, uuid
 
 RUN = os.path.expanduser("~/.config/poppy-dev/run")
 CONFIG = os.path.expanduser("~/.config/poppy-dev/config.json")
@@ -165,6 +165,11 @@ if s["state"] == "expanded":
     s = settle()
 close_extra_sessions()
 first_id = state()["sessions"][0]["id"]
+# An empty transcripts folder, so the user's own chats don't show (DESIGN §7.22).
+CHATS = os.path.join(TMP, "projects")
+os.makedirs(CHATS)
+cmd("chats", directory=CHATS)
+wait_for(lambda s: s["sidebarWidth"] == 0, "no chats listed")
 for key in ("autoOpenOnInput", "autoOpenOnDone", "autoOpenFocus"):
     cmd("autoOpen", key=key, value=False)
 print(f"Poppy Dev: {summary(state())}\nfolders: {TMP}\n")
@@ -521,7 +526,173 @@ def back_to_one_session():
     # (Closing the last session now removes the pill, M25: scripts/test-pills.py.)
 
 
+@test
+def folders_and_chats():
+    """past chats by folder, with one session too; one opens in its folder; folders fold; ⌘n follows the rows"""
+    filed = os.path.join(CHATS, "filed")
+    os.makedirs(filed)
+
+    def chat(cid, folder, title, age):
+        path = os.path.join(filed, cid + ".jsonl")
+        with open(path, "w") as f:
+            f.write(json.dumps({"type": "user", "cwd": folder, "message": {"content": "hello"}}) + "\n")
+            f.write(json.dumps({"type": "ai-title", "aiTitle": title}) + "\n")
+        os.utime(path, (time.time() - age,) * 2)
+
+    def group(s, title):
+        return next((g for g in s["groups"] if g["title"] == title), None)
+
+    for n in range(7):
+        chat(f"b-{n}", B, f"Chat {n}", 100 + n)
+    cmd("chats", directory=CHATS)
+    s = wait_for(lambda s: group(s, "proj-b"), "the chats")
+    check("sidebar with one session", s["sidebarWidth"] == 168, summary(s))
+    check("newest three", group(s, "proj-b")["chats"] == [f"Chat {n}" for n in range(3)] and group(s, "proj-b")["more"] == 4,
+          str(s["groups"]))
+    s = cmd("showMore", directory=B)
+    check("all seven", len(group(s, "proj-b")["chats"]) == 7 and group(s, "proj-b")["more"] == 0, str(s["groups"]))
+
+    cmd("new", directory=B)
+    cmd("new", directory=A)
+    s = cmd("new", directory=B)
+    settle()
+    check("grouped", group(s, "proj-b")["sessions"] == [1, 3] and group(s, "proj-a")["sessions"] == [2], str(s["groups"]))
+    s = cmd("cmdN", index=2)
+    check("cmd-3 is the third row", s["selected"] == 3, summary(s))
+    s = cmd("toggleFolder", directory=B)
+    check("folded", group(s, "proj-b")["folded"], str(s["groups"]))
+    cmd("cmdN", index=0)
+    s = cmd("cmdN", index=1)
+    check("selecting a session unfolds its folder", s["selected"] == 1 and not group(s, "proj-b")["folded"], str(s["groups"]))
+    close_extra_sessions()
+
+    # Claude itself isn't needed (nor installed on GitHub's runners): only the row matters.
+    s = cmd("openChat", name="b-3")
+    new = s["sessions"][-1]
+    check("opened on its conversation, in its folder",
+          (new["conversation"], new["directory"], new["name"]) == ("b-3", B, "Chat 3"), str(new))
+    check("no longer listed as past", "Chat 3" not in group(s, "proj-b")["chats"], str(s["groups"]))
+    settle()
+    close_extra_sessions()
+    s = state()
+    check("listed again once closed", "Chat 3" in group(s, "proj-b")["chats"], str(s["groups"]))
+    for name in os.listdir(filed):
+        os.remove(os.path.join(filed, name))
+    cmd("chats", directory=CHATS)
+    wait_for(lambda s: s["sidebarWidth"] == 0, "the sidebar to go")
+
+
+@test
+def threads():
+    """poppy-thread: a nested session in its own worktree, its report, a follow-up, and closing it"""
+    repo = os.path.join(TMP, "repo")
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com",
+                    "commit", "-q", "--allow-empty", "-m", "first"], check=True)
+    cmd("threadCommand", command="cat")
+    s = cmd("new", directory=repo)
+    settle()
+    chat = s["sessions"][-1]["id"]
+    selected = s["selected"]
+
+    def tool(*args, text=None):
+        p = subprocess.Popen([os.path.expanduser("~/.config/poppy-dev/bin/poppy-thread"), *args], text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             env={**os.environ, "POPPY_SESSION": chat})
+        p.stdin.write(text or "")
+        p.stdin.close()
+        return p
+
+    def finish(thread, message, paused=False):
+        with open(thread["statusFile"] + ".report", "w") as f:
+            json.dump({"last_assistant_message": message, "background_tasks": [{"id": "1"}] if paused else []}, f)
+        report(thread, "done")
+
+    def ended(p):
+        p.wait(timeout=10)
+        return p.stdout.read()
+
+    running = tool("start", "Fix the ring", text="do it")
+    s = wait_for(lambda s: s["sessions"][-1]["parent"] == chat, "the thread", timeout=10)
+    thread = s["sessions"][-1]
+    check("named, on its branch", (thread["name"], thread["branch"]) == ("Fix the ring", "thread/fix-the-ring"), str(thread))
+    check("in its worktree", os.path.realpath(thread["directory"]) == os.path.realpath(f"{repo}/.claude/worktrees/fix-the-ring"),
+          thread["directory"])
+    check("not selected", s["selected"] == selected, summary(s))
+    group = next(g for g in s["groups"] if g["title"] == "repo")
+    check("under its chat", group["sessions"][-2:] == [len(s["sessions"]) - 2, len(s["sessions"]) - 1], str(group))
+    report(thread, "working")
+    wait_for(lambda s: by_id(s, thread["id"])["status"] == "working", "working")
+    finish(thread, "not yet", paused=True)
+    wait_for(lambda s: by_id(s, thread["id"])["status"] == "done", "paused")
+    time.sleep(1)
+    check("still waiting while the thread is only paused", running.poll() is None)
+    report(thread, "working")
+    wait_for(lambda s: by_id(s, thread["id"])["status"] == "working", "working again")
+    finish(thread, "All fixed.")
+    out = ended(running)
+    check("report", running.returncode == 0 and "All fixed." in out and "thread/fix-the-ring: 0 commits" in out, out)
+    s = state()
+    check("no badge for a finished thread", s["pill"]["badge"] == 0, summary(s))
+
+    short = thread["id"][:4].lower()
+    out = ended(tool("list"))
+    check("listed", all(x in out for x in (short, "Fix the ring", "task: do it", "last report: All fixed.")), out)
+    running = tool("send", short, text="one more thing")
+    wait_for(lambda s: "one more thing" in by_id(s, thread["id"])["screen"], "the message in the thread")
+    report(thread, "working")
+    wait_for(lambda s: by_id(s, thread["id"])["status"] == "working", "working on it")
+    finish(thread, "That too.")
+    check("second report", "That too." in ended(running))
+    first = tool("send", short, text="job one")
+    wait_for(lambda s: "job one" in by_id(s, thread["id"])["screen"], "job one in the thread")
+    report(thread, "working")
+    wait_for(lambda s: by_id(s, thread["id"])["status"] == "working", "job one running")
+    second = tool("send", short, text="job two")
+    time.sleep(1.5)
+    check("a busy thread isn't interrupted", "job two" not in by_id(state(), thread["id"])["screen"])
+    finish(thread, "One is done.")
+    check("the first report is for the first message", "One is done." in ended(first))
+    wait_for(lambda s: "job two" in by_id(s, thread["id"])["screen"], "job two in the thread")
+    check("still waiting for its own report", second.poll() is None)
+    report(thread, "working")
+    wait_for(lambda s: by_id(s, thread["id"])["status"] == "working", "job two running")
+    finish(thread, "Two is done.")
+    check("then its own", "Two is done." in ended(second))
+    out = ended(tool("send", "zzzz", text="x"))
+    check("unknown thread", "no thread zzzz" in out, out)
+
+    running = tool("close", short)
+    ended(running)
+    check("closed", by_id(state(), thread["id"]) is None and running.returncode == 0)
+    deadline = time.time() + 8
+    while os.path.exists(thread["directory"]) and time.time() < deadline:
+        time.sleep(0.2)
+    check("nothing to keep: the worktree is gone", not os.path.exists(thread["directory"]))
+    cmd("threadCommand")
+    close_extra_sessions()
+
+
+@test
+def parent_chat():
+    """a parent chat: its own instructions, kept through a restart, and saved"""
+    s = cmd("newParent", command="env; cat", directory=A)
+    settle()
+    sid = s["sessions"][-1]["id"]
+    wait_for(lambda s: "poppy-thread-parent.txt" in by_id(s, sid)["screen"], "the parent chat's instructions", timeout=10)
+    cmd("restart", index=index_of(state(), sid))
+    wait_for(lambda s: "poppy-thread-parent.txt" in by_id(s, sid)["screen"], "them after a restart", timeout=10)
+    with open(os.path.expanduser("~/.config/poppy-dev/state.json")) as f:
+        saved = [x for p in json.load(f)["pills"] for x in p["sessions"] if x["id"] == sid]
+    check("saved", saved and saved[0].get("isParentChat") is True, str(saved))
+    s = cmd("new", command="cat", directory=A)
+    check("the next session is a normal one", s["sessions"][-1]["parentChat"] is False)
+    close_extra_sessions()
+
+
 # --- teardown ----------------------------------------------------------------------------
+
+cmd("chats", directory=os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects"))
 
 cmd("focus") if state()["state"] == "expanded" else None
 if state()["state"] == "expanded":

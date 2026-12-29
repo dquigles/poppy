@@ -261,6 +261,7 @@ with open(STATE, "w") as f:
     json.dump({"pills": [{"origin": {"x": 300, "y": 300}, "selected": 0,
                           "sessions": [{"command": "cat", "cwd": A}]}], "pillDiameter": 44}, f)
 s = launch()
+cmd("chats", directory=os.path.join(TMP, "no-chats"))  # not the user's own (DESIGN §7.22)
 print(f"Poppy Dev: {summary(s)}\nfolders: {TMP}\n")
 
 

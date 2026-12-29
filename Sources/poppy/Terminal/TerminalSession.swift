@@ -4,12 +4,23 @@ import AppKit
 /// One agent: its terminal view and child process, command, folder, status and name
 /// (DESIGN §9, §7.17). The view stays alive while the session isn't selected.
 class TerminalSession {
-    let id = UUID()
+    /// Kept across launches (`SavedSession.id`), so threads find their chat again.
+    var id = UUID()
+    /// A thread's chat, and its worktree's branch (DESIGN §9.19).
+    var parentID: UUID?
+    var branch: String?
+    /// The start of its task, for `poppy-thread list`.
+    var threadTask: String?
+    /// A parent chat: it gives work to threads without being asked.
+    var isParentChat = false
+    var worktree: ThreadWorktree? { branch.map { ThreadWorktree(path: workingDirectory, branch: $0) } }
     /// Set by the user (Rename); nil means `defaultName`, which follows the folder.
     var customName: String?
     /// The folder name, numbered if another session already has it (set by PanelController).
     var defaultName = ""
-    var name: String { customName ?? defaultName }
+    /// Its conversation's title, once Claude has named it (DESIGN §7.22).
+    var chatTitle: String?
+    var name: String { customName ?? chatTitle ?? defaultName }
 
     private var config: Config
     private var spec: LaunchSpec
@@ -241,10 +252,48 @@ class TerminalSession {
         exited = false
         // No status file or variable when status hooks are off (DESIGN §9.6).
         let statusURL = config.statusHooks ? newStatusFile() : nil
-        let environment = spec.environment + (statusURL.map { ["POPPY_STATUS_FILE=\($0.path)"] } ?? [])
+        let environment = spec.environment + (statusURL.map { ["POPPY_STATUS_FILE=\($0.path)"] + threadEnvironment } ?? [])
         view.startProcess(executable: spec.executable, args: spec.args, environment: environment,
                           execName: nil, currentDirectory: spec.currentDirectory)
         appLog("agent started (pid \(view.process.shellPid))")
+    }
+}
+
+// MARK: - Threads (DESIGN §9.19)
+
+extension TerminalSession {
+    /// A thread's Stop hook saves its report; a chat can start threads and is told how.
+    fileprivate var threadEnvironment: [String] {
+        if parentID != nil { return ["POPPY_THREAD=1"] }
+        guard config.threads, !isTransient, let path = isParentChat
+            ? ThreadController.parentInstructionsPath : ThreadController.instructionsPath else { return [] }
+        return ["POPPY_SESSION=\(id.uuidString)", "POPPY_THREADS=\(path)"]
+    }
+
+    static func reportFile(for statusFile: URL) -> URL {
+        statusFile.deletingLastPathComponent().appendingPathComponent(statusFile.lastPathComponent + ".report")
+    }
+
+    /// The input of the thread's last Stop hook.
+    struct StopReport {
+        var message: String
+        /// It stopped to wait for background work, and will go on by itself.
+        var isPaused: Bool
+
+        init?(_ data: Data) {
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let message = object["last_assistant_message"] as? String else { return nil }
+            self.message = message
+            isPaused = (object["background_tasks"] as? [Any])?.isEmpty == false
+        }
+    }
+
+    var stopReport: StopReport? {
+        statusFile.flatMap { try? Data(contentsOf: Self.reportFile(for: $0)) }.flatMap(StopReport.init)
+    }
+
+    var stopReportDate: Date? {
+        statusFile.flatMap { try? FileManager.default.attributesOfItem(atPath: Self.reportFile(for: $0).path) }?[.modificationDate] as? Date
     }
 }
 
@@ -289,6 +338,7 @@ extension TerminalSession {
             try? FileManager.default.removeItem(at: statusFile)
             try? FileManager.default.removeItem(at: Self.modelFile(for: statusFile))
             try? FileManager.default.removeItem(at: Self.conversationFile(for: statusFile))
+            try? FileManager.default.removeItem(at: Self.reportFile(for: statusFile))
         }
         statusFile = nil
     }

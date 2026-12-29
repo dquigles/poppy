@@ -127,7 +127,7 @@ final class ActController {
     /// message is in a file (it can be long), read by the shell when the session starts.
     private func startSession(_ capture: ActCapture) {
         try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-        guard let manager, let tool = Self.installTool(), Attachments.prepareDirectory() else {
+        guard let manager, let tool = Self.installTool("poppy-act", flag: ActClient.flag, purpose: "Act on Selection sessions"), Attachments.prepareDirectory() else {
             appLog("act: couldn't start the session")
             return
         }
@@ -207,15 +207,15 @@ final class ActController {
 
     /// `<config dir>/bin/poppy-act`: runs this app's binary as the `poppy-act` client. A
     /// script of its own, so the sessions' allowed-command rule names one plain path.
-    private static func installTool() -> String? {
+    static func installTool(_ name: String, flag: String, purpose: String) -> String? {
         guard let executable = Bundle.main.executablePath, Bundle.main.bundleURL.pathExtension == "app" else {
             appLog("act: needs the bundled app")
             return nil
         }
         let folder = ConfigPaths.directory.appendingPathComponent("bin")
-        let url = folder.appendingPathComponent("poppy-act")
-        let script = "#!/bin/sh\n# Written by \(AppVariant.name) for Act on Selection sessions.\n"
-            + "exec \(quote(executable)) \(ActClient.flag) \"$@\"\n"
+        let url = folder.appendingPathComponent(name)
+        let script = "#!/bin/sh\n# Written by \(AppVariant.name) for \(purpose).\n"
+            + "exec \(quote(executable)) \(flag) \"$@\"\n"
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if (try? String(contentsOf: url, encoding: .utf8)) != script {
@@ -229,7 +229,7 @@ final class ActController {
         }
     }
 
-    private static func quote(_ text: String) -> String {
+    static func quote(_ text: String) -> String {
         "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 

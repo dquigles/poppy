@@ -141,12 +141,13 @@ final class LiquidBlob {
         if glass.frame != rect { glass.frame = rect }
         glass.cornerRadius = min(max(shape.radius.value, 0), min(rect.width, rect.height) / 2)
         guard let logo else { return }
-        let squareness = rowWidth > rect.height ? max(0, min(1, (rowWidth - rect.width) / (rowWidth - rect.height))) : 1
+        // A rail row is almost square already: only its logo.
+        let squareness = rowWidth > rect.height * 2 ? max(0, min(1, (rowWidth - rect.width) / (rowWidth - rect.height))) : 1
         let size = SidebarRowMetrics.logo + (pillLogo - SidebarRowMetrics.logo) * squareness
         let rowX = SidebarRowMetrics.logoX
         let x = rowX + ((rect.width - size) / 2 - rowX) * (label == nil ? 1 : squareness)
         logo.frame = NSRect(x: x, y: (rect.height - size) / 2, width: size, height: size)
-        logo.alphaValue = contentAlpha
+        logo.alphaValue = contentAlpha * (label == nil ? 1 : squareness)  // a row shows only its name
         if let label {
             let labelX = SidebarRowMetrics.labelX
             label.sizeToFit()
@@ -161,7 +162,7 @@ final class LiquidBlob {
 enum SidebarRowMetrics {
     static let logo: CGFloat = 16
     static let logoX: CGFloat = 8
-    static let labelX: CGFloat = 8 + 16 + 7
+    static let labelX: CGFloat = 8
 }
 
 /// One transparent window covering a screen, whose glass container merges the glass of

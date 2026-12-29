@@ -11,6 +11,17 @@ final class PillManager: NSObject {
     var recentDirectories: [String]
     /// Pill size is global (DESIGN §7.14).
     private(set) var pillDiameter: CGFloat
+    /// Sessions that chats start themselves (DESIGN §9.19).
+    private(set) lazy var threads = ThreadController(manager: self)
+    /// Claude Code's conversations, for the sidebars (DESIGN §7.22).
+    private let library = ChatLibrary()
+    private var chatTimer: Timer?
+    static let chatInterval: TimeInterval = 10
+    /// Folders folded in every sidebar.
+    private(set) var collapsedFolders: Set<String>
+    /// Parent chats' conversations, oldest first (DESIGN §9.19).
+    private(set) var parentChats: [String]
+    static let maxParentChats = 200
     /// In creation order (the hotkey's cycle order and the menu bar's list).
     private(set) var pills: [PanelController] = []
     /// The pill used last: expanded, or picked in a menu. The menu bar menu, the hotkey
@@ -54,6 +65,8 @@ final class PillManager: NSObject {
         agents = AgentCatalog(launchCommand: config.command)
         let saved = PanelState.load()
         recentDirectories = saved.recentDirectories ?? []
+        collapsedFolders = Set(saved.collapsedFolders ?? [])
+        parentChats = saved.parentChats ?? []
         if let diameter = saved.pillDiameter.map({ CGFloat($0) }),
            PanelController.pillPresets.contains(where: { $0.diameter == diameter }) {
             pillDiameter = diameter
@@ -62,6 +75,7 @@ final class PillManager: NSObject {
         }
         super.init()
 
+        _ = threads  // its tool and instructions, before the agents start
         restoring = true
         var layout = (saved.pills ?? []).filter { !$0.sessions.isEmpty }  // a pill with no sessions is dropped
         if layout.isEmpty {
@@ -72,6 +86,17 @@ final class PillManager: NSObject {
         for pill in layout { addPill(pill) }
         recent = pills.first
         restoring = false
+        library.openConversations = { [weak self] in self?.openConversations ?? [] }
+        library.onChange = { [weak self] in self?.chatsChanged() }
+        library.refresh()
+        let timer = Timer(timeInterval: Self.chatInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.pills.contains(where: { $0.state == .expanded }) else { return }
+                self.library.refresh()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        chatTimer = timer
         appLog("pills: \(pills.count) restored (\(pills.map { "\($0.sessionCount)" }.joined(separator: ", ")) sessions)")
         saveLayout()
         pillVisibilityChanged()  // Hide pill: they start hidden
@@ -156,6 +181,48 @@ final class PillManager: NSObject {
         pillVisibilityChanged()
     }
 
+    // MARK: - Chats and folders in the sidebars (DESIGN §7.22)
+
+    private var openConversations: Set<String> { Set(allSessions.compactMap(\.conversationID)) }
+
+    /// The chats to list: not the ones open in a session, newest first.
+    var chats: [Chat] {
+        let open = openConversations
+        return library.chats.filter { !open.contains($0.id) }
+    }
+
+    /// A session's conversation changed or ended a turn, or a panel opens.
+    func refreshChats() {
+        chatsChanged()  // what's known already (e.g. a chat that just opened or closed)
+        library.refresh()
+    }
+
+    /// What resumes a chat: the user's own Claude command if that's their agent.
+    var claudeCommand: String {
+        Harness(command: config.command) == .claude ? config.command
+            : agents.profiles(for: config).first { Harness(command: $0.command) == .claude }?.command ?? "claude"
+    }
+
+    private func chatsChanged() {
+        let titles = Dictionary(library.chats.map { ($0.id, $0.title) }) { first, _ in first }
+        for session in allSessions {
+            // Not found (yet): the title it has stays.
+            if let title = session.conversationID.flatMap({ titles[$0] }) { session.chatTitle = title }
+        }
+        pills.forEach { $0.chatsChanged() }
+    }
+
+    func toggleFolder(_ key: String) {
+        if collapsedFolders.remove(key) == nil { collapsedFolders.insert(key) }
+        pills.forEach { $0.chatsChanged() }
+        saveLayout()
+    }
+
+    /// A session in a folded folder is being shown.
+    func unfoldFolder(_ key: String) {
+        if collapsedFolders.contains(key) { toggleFolder(key) }
+    }
+
     /// Expanding `pill` first folds the one that's open. False (nothing expands) if that
     /// one can't fold right now (mid-animation or being resized).
     func willExpand(_ pill: PanelController) -> Bool {
@@ -164,6 +231,7 @@ final class PillManager: NSObject {
             other.collapse()
         }
         recent = pill
+        refreshChats()
         return true
     }
 
@@ -631,7 +699,7 @@ final class PillManager: NSObject {
 
     /// Agents still working or waiting, for Confirm before quitting.
     var busySessionCount: Int {
-        allSessions.filter { $0.status == .working || $0.status == .waiting }.count
+        allSessions.filter(ThreadController.isBusy).count  // also a thread paused for background work
     }
 
     /// A downloaded update may relaunch Poppy now (DESIGN §12.4): no agent working or
@@ -758,11 +826,16 @@ final class PillManager: NSObject {
         guard !restoring else { return }
         let layout = pills.map(\.savedPill)
         let first = layout.first
+        for id in allSessions.filter(\.isParentChat).compactMap(\.conversationID) where !parentChats.contains(id) {
+            parentChats = (parentChats + [id]).suffix(Self.maxParentChats)
+        }
         PanelState(pills: layout,
                    pillOrigin: first?.origin,
                    pillDiameter: pillDiameter,
                    expandedSize: first?.expandedSize,
-                   recentDirectories: recentDirectories).save()
+                   recentDirectories: recentDirectories,
+                   collapsedFolders: collapsedFolders.isEmpty ? nil : collapsedFolders.sorted(),
+                   parentChats: parentChats.isEmpty ? nil : parentChats).save()
     }
 
     // MARK: - Menu bar menu (DESIGN §7.10, §7.12)
@@ -833,6 +906,15 @@ final class PillManager: NSObject {
         switch command.op {
         case "newPill":
             newPill(command: command.command, directory: command.directory, show: command.value ?? true)
+            return nil
+        case "threadCommand":
+            threads.testCommand = command.command
+            return nil
+        case "chats":
+            // Read the transcripts in `directory` instead of the user's.
+            guard let directory = command.directory else { return "needs directory" }
+            library.root = URL(fileURLWithPath: directory)
+            library.refresh()
             return nil
         case "hotkey":
             hotkeyPressed()

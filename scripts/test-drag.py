@@ -167,6 +167,7 @@ for i, p in enumerate(state()["pills"]):
     if p["state"] == "expanded":
         cmd("collapse", pill=i)
 s = settle()
+cmd("chats", directory=os.path.join(TMP, "no-chats"))  # not the user's own (DESIGN §7.22)
 print(f"Poppy Dev: {summary(s)}\nfolders: {TMP}\n")
 check("setup", [len(p["sessions"]) for p in s["pills"]] == [3, 2], summary(s))
 

@@ -72,7 +72,7 @@ struct StatusHooksTests {
         let prompt = hooks["UserPromptSubmit"]![0]["hooks"] as! [[String: String]]
         #expect(prompt.map { $0["command"]! } == [StatusHooks.command(.working), StatusHooks.conversationCommand])
         let stop = hooks["Stop"]![0]["hooks"] as! [[String: String]]
-        #expect(stop[0]["command"] == StatusHooks.command(.done))
+        #expect(stop[0]["command"] == StatusHooks.stopCommand)
     }
 
     // MARK: Codex's merged hooks file

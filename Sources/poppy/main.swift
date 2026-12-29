@@ -8,6 +8,10 @@ if CommandLine.arguments.dropFirst().first == CommandLineClient.flag {
 if CommandLine.arguments.dropFirst().first == ActClient.flag {
     exit(ActClient.run(Array(CommandLine.arguments.dropFirst(2))))
 }
+// `poppy-thread` from a chat (DESIGN §9.19).
+if CommandLine.arguments.dropFirst().first == ThreadClient.flag {
+    exit(ThreadClient.run(Array(CommandLine.arguments.dropFirst(2))))
+}
 
 let app = NSApplication.shared
 let appDelegate = AppDelegate()  // global strong ref; app.delegate is weak
