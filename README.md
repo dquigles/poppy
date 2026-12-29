@@ -53,6 +53,8 @@ Your agent works best when you can glance at it without switching apps. Poppy ke
 - **Usage meters** for Claude, Codex and Antigravity: a ring around the pill, and % left with reset times in the panel.
 - **Images and files:** paste a screenshot with ⌘V, or drag files and images onto the terminal or the pill, and the agent gets their paths.
 - **Several agents at once:** sessions in one pill's sidebar, several pills, and sessions dragged between pills with Liquid Glass effects.
+- **Chats by folder:** the sidebar groups sessions by folder and lists your recent Claude Code chats there; click one to resume it.
+- **Threads:** a Claude chat can split work into threads, each a session of its own that reports back, in its own git worktree if the folder is a repository. Ask for them in any Claude chat, or open a Parent Chat, which hands work to threads by itself. Each thread uses your plan like a separate chat.
 - **Act on Selection** (optional): select something in any app, press a hotkey, and a Claude Code session works out what it is and answers or acts in that app.
 - **A `poppy` command:** `poppy ~/code/myproject` opens the session in that folder, or starts one there.
 
@@ -107,7 +109,7 @@ To start Poppy at login, turn on **Launch at login** in Poppy's Settings (⌘, i
 - **Click the pill**, or press **⌃⌥Space**, to open the panel. Click outside it, or press the hotkey again, to fold it back. The pin in the header keeps it open.
 - **Drag the pill** to any corner or edge. The panel opens from the corner it's closest to. **Resize** the open panel by dragging its edges.
 - **Change folder:** click the session's name at the top of the panel for its folder, your recent folders, and Choose Folder…
-- **Sessions:** ⌘T (or ＋ in the header; ⌄ beside it for another agent, a folder or a plain terminal) starts another session in the same pill; ⌘1–9 switch, ⌘W closes. With two or more, a sidebar lists them; drag a row out to give it its own pill, or drop a pill on another to merge them.
+- **Sessions:** ⌘T (or ＋ in the header; ⌄ beside it for another agent, a Parent Chat, a folder or a plain terminal) starts another session in the same pill; ⌘1–9 switch, ⌘W closes. With two or more, or with recent Claude Code chats, a sidebar lists them; drag a row out to give it its own pill, or drop a pill on another to merge them.
 - **Pills:** New Pill in the menu gives you another pill, with its own sessions and place on screen. Only one is open at a time. "Hotkey opens" in Settings picks which one the hotkey opens: the one you used last, the one that needs you most, or each in turn. Closing a pill's last session removes it. Poppy remembers your pills and sessions, and resumes their conversations next time.
 - **Settings** (⌘, in the panel, or Settings… in the menu): agent, working folder, hotkeys, pill size, usage meters, agent status, Auto-Open, keeping the panel open, fading and hiding the pill, the terminal's font, theme and cursor, launch at login.
 - **Right-click the pill** (or use Poppy's menu bar icon) to switch agent or folder, restart the agent, start sessions and pills, open Settings, or quit.
