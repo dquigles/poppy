@@ -676,7 +676,7 @@ def threads():
 @test
 def parent_chat():
     """a parent chat: its own instructions, kept through a restart, and saved"""
-    s = cmd("newParent", command="env; cat", directory=A)
+    s = cmd("newParent", command='basename "$POPPY_THREADS"; cat', directory=A)
     settle()
     sid = s["sessions"][-1]["id"]
     wait_for(lambda s: "poppy-thread-parent.txt" in by_id(s, sid)["screen"], "the parent chat's instructions", timeout=10)
