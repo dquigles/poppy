@@ -1231,7 +1231,7 @@ The settings page's Hotkey row (§7.9) is a push-on/push-off button showing the 
 | `CFBundleIdentifier` | `io.github.dquigles.poppy` (was `local.poppy` until the GitHub release setup; nothing reads it, and Poppy's state lives in `~/.config/poppy`, so the change carries nothing over) |
 | `CFBundleName` | `Poppy` |
 | `CFBundlePackageType` | `APPL` |
-| `CFBundleShortVersionString` | `0.1.5` (release.sh can override it with `POPPY_VERSION`) |
+| `CFBundleShortVersionString` | `0.1.6` (release.sh can override it with `POPPY_VERSION`) |
 | `CFBundleVersion` | `1` |
 | `LSMinimumSystemVersion` | `14.0` |
 | `LSUIElement` | `true` |
