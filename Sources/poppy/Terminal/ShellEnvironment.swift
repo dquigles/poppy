@@ -64,7 +64,7 @@ nonisolated enum ShellEnvironment {
         // Dev started from a session in Poppy: its agents ran as that session's children and
         // reported their status to the other Poppy's pill, whose POPPY_STATUS_FILE came first;
         // TerminalSession adds this session's own). Settings like CLAUDE_CODE_USE_BEDROCK stay.
-        for key in ["POPPY_COMMAND", "POPPY_STATUS_FILE", "POPPY_SESSION", "POPPY_THREAD", "POPPY_THREADS", "TERM_PROGRAM_VERSION", "TERM_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
+        for key in ["POPPY_COMMAND", "POPPY_STATUS_FILE", "POPPY_SESSION", "POPPY_THREAD", "POPPY_THREADS", "POPPY_NOTES", "TERM_PROGRAM_VERSION", "TERM_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
                     "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ATTENDED",
                     "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_EXECPATH",
                     "CLAUDE_PID", "CLAUDE_EFFORT"] {

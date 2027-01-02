@@ -22,6 +22,8 @@ final class PillManager: NSObject {
     /// Parent chats' conversations, oldest first (DESIGN §9.19).
     private(set) var parentChats: [String]
     static let maxParentChats = 200
+    /// Their sessions' ids, by conversation.
+    private(set) var parentSessions: [String: String]
     /// In creation order (the hotkey's cycle order and the menu bar's list).
     private(set) var pills: [PanelController] = []
     /// The pill used last: expanded, or picked in a menu. The menu bar menu, the hotkey
@@ -67,6 +69,7 @@ final class PillManager: NSObject {
         recentDirectories = saved.recentDirectories ?? []
         collapsedFolders = Set(saved.collapsedFolders ?? [])
         parentChats = saved.parentChats ?? []
+        parentSessions = saved.parentSessions ?? [:]
         if let diameter = saved.pillDiameter.map({ CGFloat($0) }),
            PanelController.pillPresets.contains(where: { $0.diameter == diameter }) {
             pillDiameter = diameter
@@ -826,16 +829,28 @@ final class PillManager: NSObject {
         guard !restoring else { return }
         let layout = pills.map(\.savedPill)
         let first = layout.first
-        for id in allSessions.filter(\.isParentChat).compactMap(\.conversationID) where !parentChats.contains(id) {
-            parentChats = (parentChats + [id]).suffix(Self.maxParentChats)
+        for chat in allSessions where chat.isParentChat {
+            guard let id = chat.conversationID else { continue }
+            if !parentChats.contains(id) { parentChats = (parentChats + [id]).suffix(Self.maxParentChats) }
+            parentSessions[id] = chat.id.uuidString
         }
+        parentSessions = parentSessions.filter { parentChats.contains($0.key) }
         PanelState(pills: layout,
                    pillOrigin: first?.origin,
                    pillDiameter: pillDiameter,
                    expandedSize: first?.expandedSize,
                    recentDirectories: recentDirectories,
                    collapsedFolders: collapsedFolders.isEmpty ? nil : collapsedFolders.sorted(),
-                   parentChats: parentChats.isEmpty ? nil : parentChats).save()
+                   parentChats: parentChats.isEmpty ? nil : parentChats,
+                   parentSessions: parentSessions.isEmpty ? nil : parentSessions).save()
+    }
+
+    /// The id a parent chat's session had, for reopening its conversation (DESIGN §9.19);
+    /// nil if a session has it now (that chat went on after `/clear`).
+    func parentSessionID(for conversation: String) -> UUID? {
+        guard let id = parentSessions[conversation].flatMap(UUID.init(uuidString:)),
+              !allSessions.contains(where: { $0.id == id }) else { return nil }
+        return id
     }
 
     // MARK: - Menu bar menu (DESIGN §7.10, §7.12)

@@ -75,6 +75,50 @@ struct StatusHooksTests {
         #expect(stop[0]["command"] == StatusHooks.stopCommand)
     }
 
+    /// What Claude Code runs at a session start from `source`, as it would: by matcher, in a shell.
+    private func sessionStart(_ source: String, _ environment: [String: String]) throws -> String {
+        let hooks = StatusHooks.claudeSettings["hooks"] as! [String: [[String: Any]]]
+        var output = ""
+        for entry in hooks["SessionStart"]! where (entry["matcher"] as! String).split(separator: "|").contains(Substring(source)) {
+            for hook in entry["hooks"] as! [[String: String]] {
+                let process = Process(), pipe = Pipe()
+                process.executableURL = URL(fileURLWithPath: "/bin/sh")
+                process.arguments = ["-c", hook["command"]!]
+                process.environment = environment
+                process.standardInput = FileHandle.nullDevice
+                process.standardOutput = pipe
+                try process.run()
+                output += String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                process.waitUntilExit()
+                #expect(process.terminationStatus == 0)
+            }
+        }
+        return output
+    }
+
+    @Test func aParentChatGetsItsNotesBack() throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let notes = folder.appendingPathComponent("a.notes.md")
+        #expect(try sessionStart("compact", ["POPPY_NOTES": notes.path]) == "")  // none saved yet
+        #expect(try sessionStart("compact", [:]) == "")
+        try "Ship on Friday.".write(to: notes, atomically: true, encoding: .utf8)
+        for source in ["startup", "resume", "clear", "compact"] {
+            #expect(try sessionStart(source, ["POPPY_NOTES": notes.path]).contains("Ship on Friday."))
+        }
+    }
+
+    @Test func aThreadsCompactionsAreCounted() throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let environment = ["POPPY_THREAD": folder.appendingPathComponent("a").path]
+        let count = folder.appendingPathComponent("a.compactions")
+        for source in ["startup", "compact", "compact", "resume"] { _ = try sessionStart(source, environment) }
+        #expect(read(count) == "xx")  // a relaunch resumes the conversation: still 2
+        _ = try sessionStart("clear", environment)
+        #expect(!FileManager.default.fileExists(atPath: count.path))
+    }
+
     // MARK: Codex's merged hooks file
 
     private func codexEntries() -> [(event: String, command: String, marker: String)] {

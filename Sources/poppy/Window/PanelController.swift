@@ -867,9 +867,10 @@ final class PanelController: NSObject {
     /// the selected one's agent and folder. `show: false` only adds it (selected or not).
     private func newSession(command: String? = nil, directory: String? = nil, show: Bool = true, select selects: Bool = true,
                             name: String? = nil, startCommand: String? = nil, transient: Bool = false,
-                            conversation: String? = nil, parentChat: Bool = false) {
+                            conversation: String? = nil, parentChat: Bool = false, id: UUID? = nil) {
         let new = makeSession(command: command ?? session.command, directory: directory ?? workingDirectory,
                               name: name, startCommand: startCommand, conversation: conversation)
+        if let id { new.id = id }
         new.isTransient = transient
         new.isParentChat = parentChat
         new.chatTitle = conversation.flatMap { id in manager.chats.first { $0.id == id }?.title }
@@ -957,11 +958,12 @@ final class PanelController: NSObject {
         sessionsChanged()
     }
 
-    /// A past chat's row: resumed in a new session, in its folder.
+    /// A past chat's row: resumed in a new session, in its folder. A parent chat gets its
+    /// session's id back, and with it its threads and notes.
     private func openChat(_ id: String) {
         guard !isAnimating, let chat = manager.chats.first(where: { $0.id == id }) else { return }
         newSession(command: manager.claudeCommand, directory: chat.directory, conversation: id,
-                   parentChat: manager.parentChats.contains(id))
+                   parentChat: manager.parentChats.contains(id), id: manager.parentSessionID(for: id))
     }
 
     /// The pill's logo, the header and the usage meter follow the selected session.

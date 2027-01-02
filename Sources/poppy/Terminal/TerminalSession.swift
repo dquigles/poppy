@@ -49,6 +49,8 @@ class TerminalSession {
     private(set) var status = AgentStatus.idle
     var onStatusChange: ((AgentStatus) -> Void)?
     private var statusFile: URL?
+    /// When the running agent's status file was made.
+    private var agentStarted: Date?
     /// App-wide, so two sessions never get the same `status-<pid>-<n>` file (DESIGN §9.6).
     private static var statusGeneration = 0
     private var statusTimer: Timer?
@@ -264,14 +266,26 @@ class TerminalSession {
 extension TerminalSession {
     /// A thread's Stop hook saves its report; a chat can start threads and is told how.
     fileprivate var threadEnvironment: [String] {
-        if parentID != nil { return ["POPPY_THREAD=1"] }
+        if parentID != nil { return ["POPPY_THREAD=\(threadFile.path)"] }
         guard config.threads, !isTransient, let path = isParentChat
             ? ThreadController.parentInstructionsPath : ThreadController.instructionsPath else { return [] }
         return ["POPPY_SESSION=\(id.uuidString)", "POPPY_THREADS=\(path)"]
+            + (isParentChat ? ["POPPY_NOTES=\(notesFile.path)"] : [])
     }
 
-    static func reportFile(for statusFile: URL) -> URL {
-        statusFile.deletingLastPathComponent().appendingPathComponent(statusFile.lastPathComponent + ".report")
+    /// What's kept of a thread or parent chat across launches, by session id: `.report` and
+    /// `.compactions` of a thread, `.notes.md` of a parent chat.
+    static let threadDirectory = ConfigPaths.directory.appendingPathComponent("threads")
+    private var threadFile: URL { Self.threadDirectory.appendingPathComponent(id.uuidString) }
+    private var reportFile: URL { threadFile.appendingPathExtension("report") }
+    private var compactionsFile: URL { threadFile.appendingPathExtension("compactions") }
+    var notesFile: URL { threadFile.appendingPathExtension("notes.md") }
+
+    /// How often the thread's conversation was compacted.
+    var compactions: Int { (try? Data(contentsOf: compactionsFile))?.count ?? 0 }
+
+    func removeThreadFiles() {
+        for url in [reportFile, compactionsFile] { try? FileManager.default.removeItem(at: url) }
     }
 
     /// The input of the thread's last Stop hook.
@@ -288,12 +302,17 @@ extension TerminalSession {
         }
     }
 
+    /// Its last report, also one from before its agent (or Poppy) restarted.
+    var savedReport: StopReport? { (try? Data(contentsOf: reportFile)).flatMap(StopReport.init) }
+
+    /// Only from the agent running now: an older one says nothing about what it's doing.
     var stopReport: StopReport? {
-        statusFile.flatMap { try? Data(contentsOf: Self.reportFile(for: $0)) }.flatMap(StopReport.init)
+        guard let agentStarted, let date = stopReportDate, date >= agentStarted else { return nil }
+        return savedReport
     }
 
     var stopReportDate: Date? {
-        statusFile.flatMap { try? FileManager.default.attributesOfItem(atPath: Self.reportFile(for: $0).path) }?[.modificationDate] as? Date
+        (try? FileManager.default.attributesOfItem(atPath: reportFile.path))?[.modificationDate] as? Date
     }
 }
 
@@ -310,6 +329,8 @@ extension TerminalSession {
             "status-\(ProcessInfo.processInfo.processIdentifier)-\(Self.statusGeneration)")
         do {
             try FileManager.default.createDirectory(at: Self.statusDirectory, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: Self.threadDirectory, withIntermediateDirectories: true)
+            agentStarted = Date()
             try Data().write(to: url)
         } catch {
             appLog("status: could not create \(url.path): \(error)")
@@ -338,7 +359,6 @@ extension TerminalSession {
             try? FileManager.default.removeItem(at: statusFile)
             try? FileManager.default.removeItem(at: Self.modelFile(for: statusFile))
             try? FileManager.default.removeItem(at: Self.conversationFile(for: statusFile))
-            try? FileManager.default.removeItem(at: Self.reportFile(for: statusFile))
         }
         statusFile = nil
     }

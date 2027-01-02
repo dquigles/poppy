@@ -48,6 +48,7 @@ nonisolated enum ThreadClient {
            poppy-thread wait <id>
            poppy-thread list
            poppy-thread close <id>
+           poppy-thread notes [--save]           (a parent chat's notes; the new ones on stdin)
     """
 
     static func run(_ arguments: [String]) -> Int32 {
@@ -55,8 +56,8 @@ nonisolated enum ThreadClient {
             return fail("only works in a chat running in Poppy")
         }
         guard var request = parse(arguments, session: session) else { return fail(usage) }
-        if request.op == "start" || request.op == "send" {
-            guard isatty(0) == 0 else { return fail("give the \(request.op == "start" ? "task" : "message") on stdin") }
+        if let input = ["start": "task", "send": "message", "save-notes": "notes"][request.op] {
+            guard isatty(0) == 0 else { return fail("give the \(input) on stdin") }
             request.text = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard request.text?.isEmpty == false else { return fail("nothing on stdin") }
@@ -121,6 +122,9 @@ nonisolated enum ThreadClient {
             request.thread = rest[0]
         case "list":
             guard rest.isEmpty else { return nil }
+        case "notes":
+            guard rest.isEmpty || rest == ["--save"] else { return nil }
+            if !rest.isEmpty { request.op = "save-notes" }
         default: return nil
         }
         return request

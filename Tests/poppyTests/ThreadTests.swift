@@ -10,7 +10,9 @@ struct ThreadTests {
         #expect(start?.title == "Fix the meter" && start?.here == true && start?.session == "S")
         #expect(ThreadClient.parse(["send", "ab12"], session: "S")?.thread == "ab12")
         #expect(ThreadClient.parse(["list"], session: "S")?.op == "list")
-        for bad in [[], ["start"], ["start", " "], ["start", "--nope"], ["send"], ["list", "x"], ["rm", "x"]] {
+        #expect(ThreadClient.parse(["notes"], session: "S")?.op == "notes")
+        #expect(ThreadClient.parse(["notes", "--save"], session: "S")?.op == "save-notes")
+        for bad in [[], ["start"], ["start", " "], ["start", "--nope"], ["send"], ["list", "x"], ["notes", "x"], ["rm", "x"]] {
             #expect(ThreadClient.parse(bad, session: "S") == nil, "\(bad)")
         }
     }
@@ -46,8 +48,12 @@ struct ThreadTests {
         #expect(normal.contains("only when the user asks") && !parent.contains("only when the user asks"))
         #expect(parent.contains("without being asked"))
         #expect(parent.contains("Answer quick questions yourself") && !normal.contains("quick questions"))
-        #expect(parent.contains("Reuse threads") && parent.contains("Keep finished threads open") && !normal.contains("Keep finished"))
-        for text in [normal, parent] { #expect(text.contains("/bin/t start \"short title\" <<'EOF'")) }
+        #expect(parent.contains("Then retire it") && parent.contains("Check lightly") && !normal.contains("retire"))
+        #expect(parent.contains("/bin/t notes --save <<'EOF'") && !normal.contains("notes"))
+        for text in [normal, parent] {
+            #expect(text.contains("/bin/t start \"short title\" <<'EOF'"))
+            #expect(text.count < 10_000)  // Claude Code cuts a hook's output there
+        }
     }
 
     @Test @MainActor func excerpts() {
@@ -83,6 +89,7 @@ struct ThreadTests {
         _ = ThreadWorktree.git(["commit", "-q", "-m", "work"], in: first.path)
         #expect(!first.removeIfMerged())  // a commit nobody merged
         #expect(first.summary.contains("1 commit, 0 uncommitted files."))
+        #expect(first.summary.contains("Changed files:\n  +1 -0  new.txt"))
         #expect(ThreadWorktree.git(["merge", "-q", first.branch], in: top).output != nil)
         #expect(first.removeIfMerged())
         #expect(!FileManager.default.fileExists(atPath: first.path))

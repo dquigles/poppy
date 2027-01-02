@@ -32,12 +32,29 @@ nonisolated struct ThreadWorktree: Sendable, Equatable {
         return made
     }
 
-    /// "Branch thread/x: 2 commits, 1 uncommitted file." for a report.
+    static let maxFiles = 30
+
+    /// "Branch thread/x: 2 commits, 1 uncommitted file." for a report, and the files the
+    /// branch changed.
     var summary: String {
         let commits = Self.git(["rev-list", "--count", "\(mainHead ?? "HEAD")..\(branch)"], in: path).output.flatMap(Int.init) ?? 0
         let changed = Self.git(["status", "--porcelain"], in: path).output?.split(separator: "\n").count ?? 0
         return "Branch \(branch): \(commits) commit\(commits == 1 ? "" : "s"), "
-            + "\(changed) uncommitted file\(changed == 1 ? "" : "s"). Folder: \(path)"
+            + "\(changed) uncommitted file\(changed == 1 ? "" : "s"). Folder: \(path)" + changedFiles
+    }
+
+    /// The branch's changes since it left the main checkout's, a line per file (lines added,
+    /// removed, path), so a chat can check a report without reading the diff.
+    private var changedFiles: String {
+        guard let head = mainHead,
+              let lines = Self.git(["diff", "--numstat", "\(head)...\(branch)"], in: path).output?.split(separator: "\n"),
+              !lines.isEmpty else { return "" }
+        let shown = lines.prefix(Self.maxFiles).map { line in
+            let parts = line.split(separator: "\t", maxSplits: 2)
+            return parts.count == 3 ? "  +\(parts[0]) -\(parts[1])  \(parts[2])" : "  \(line)"
+        }
+        let more = lines.count - shown.count
+        return "\nChanged files:\n" + shown.joined(separator: "\n") + (more > 0 ? "\n  and \(more) more" : "")
     }
 
     /// Removes the worktree and branch if nothing would be lost: no uncommitted or untracked

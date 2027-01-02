@@ -582,6 +582,25 @@ def folders_and_chats():
     wait_for(lambda s: s["sidebarWidth"] == 0, "the sidebar to go")
 
 
+def thread_tool(chat, *args, text=None):
+    """poppy-thread, as run by session `chat`'s agent"""
+    p = subprocess.Popen([os.path.expanduser("~/.config/poppy-dev/bin/poppy-thread"), *args], text=True,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         env={**os.environ, "POPPY_SESSION": chat})
+    p.stdin.write(text or "")
+    p.stdin.close()
+    return p
+
+
+def ended(p):
+    p.wait(timeout=10)
+    return p.stdout.read()
+
+
+def thread_file(sid, kind):
+    return os.path.expanduser(f"~/.config/poppy-dev/threads/{sid}.{kind}")
+
+
 @test
 def threads():
     """poppy-thread: a nested session in its own worktree, its report, a follow-up, and closing it"""
@@ -596,21 +615,12 @@ def threads():
     selected = s["selected"]
 
     def tool(*args, text=None):
-        p = subprocess.Popen([os.path.expanduser("~/.config/poppy-dev/bin/poppy-thread"), *args], text=True,
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             env={**os.environ, "POPPY_SESSION": chat})
-        p.stdin.write(text or "")
-        p.stdin.close()
-        return p
+        return thread_tool(chat, *args, text=text)
 
     def finish(thread, message, paused=False):
-        with open(thread["statusFile"] + ".report", "w") as f:
+        with open(thread_file(thread["id"], "report"), "w") as f:
             json.dump({"last_assistant_message": message, "background_tasks": [{"id": "1"}] if paused else []}, f)
         report(thread, "done")
-
-    def ended(p):
-        p.wait(timeout=10)
-        return p.stdout.read()
 
     running = tool("start", "Fix the ring", text="do it")
     s = wait_for(lambda s: s["sessions"][-1]["parent"] == chat, "the thread", timeout=10)
@@ -638,6 +648,11 @@ def threads():
     short = thread["id"][:4].lower()
     out = ended(tool("list"))
     check("listed", all(x in out for x in (short, "Fix the ring", "task: do it", "last report: All fixed.")), out)
+    with open(thread_file(thread["id"], "compactions"), "w") as f:
+        f.write("xx")
+    out = ended(tool("list"))
+    check("its compactions listed", "compacted 2x" in out, out)
+    check("no notes in a normal chat", "only a parent chat" in ended(tool("notes")))
     running = tool("send", short, text="one more thing")
     wait_for(lambda s: "one more thing" in by_id(s, thread["id"])["screen"], "the message in the thread")
     report(thread, "working")
@@ -665,6 +680,8 @@ def threads():
     running = tool("close", short)
     ended(running)
     check("closed", by_id(state(), thread["id"]) is None and running.returncode == 0)
+    check("its files are gone", not os.path.exists(thread_file(thread["id"], "report"))
+          and not os.path.exists(thread_file(thread["id"], "compactions")))
     deadline = time.time() + 8
     while os.path.exists(thread["directory"]) and time.time() < deadline:
         time.sleep(0.2)
@@ -688,6 +705,60 @@ def parent_chat():
     s = cmd("new", command="cat", directory=A)
     check("the next session is a normal one", s["sessions"][-1]["parentChat"] is False)
     close_extra_sessions()
+
+
+@test
+def parent_chat_reopened():
+    """a closed parent chat reopens with its threads, their last reports and its notes"""
+    cmd("threadCommand", command="cat")
+    s = cmd("newParent", command="cat", directory=A)
+    settle()
+    parent = s["sessions"][-1]
+    sid = parent["id"]
+    check("no notes yet", "no notes yet" in ended(thread_tool(sid, "notes")))
+    check("too long", "not saved" in ended(thread_tool(sid, "notes", "--save", text="x" * 8001)))
+    check("saved", "Notes saved" in ended(thread_tool(sid, "notes", "--save", text="Ship on Friday.")))
+
+    running = thread_tool(sid, "start", "--here", "Look around", text="look")
+    s = wait_for(lambda s: s["sessions"][-1]["parent"] == sid, "the thread", timeout=10)
+    thread = s["sessions"][-1]
+    report(thread, "working")
+    wait_for(lambda s: by_id(s, thread["id"])["status"] == "working", "working")
+    with open(thread_file(thread["id"], "report"), "w") as f:
+        json.dump({"last_assistant_message": "Looked.", "background_tasks": []}, f)
+    report(thread, "done")
+    check("report", "Looked." in ended(running))
+    cmd("restart", index=index_of(state(), thread["id"]))
+    settle()
+    out = ended(thread_tool(sid, "wait", thread["id"][:4].lower()))
+    check("its report outlives its agent, marked as old", "Looked." in out and "before its agent restarted" in out, out)
+
+    folder = os.path.join(CHATS, "parents")
+    os.makedirs(folder)
+    with open(os.path.join(folder, "p-1.jsonl"), "w") as f:
+        f.write(json.dumps({"type": "user", "cwd": A, "message": {"content": "hello"}}) + "\n")
+        f.write(json.dumps({"type": "ai-title", "aiTitle": "The plan"}) + "\n")
+    with open(parent["statusFile"] + ".conversation", "w") as f:
+        f.write("p-1")
+    wait_for(lambda s: by_id(s, sid)["conversation"] == "p-1", "its conversation")
+    cmd("close", index=index_of(state(), sid))
+    s = wait_for(lambda s: by_id(s, sid) is None, "the parent chat closed")
+    check("its thread stays", by_id(s, thread["id"]) is not None, summary(s))
+    cmd("chats", directory=CHATS)
+    wait_for(lambda s: any("The plan" in g["chats"] for g in s["groups"]), "it listed as a past chat")
+    s = cmd("openChat", name="p-1")
+    again = by_id(s, sid)
+    check("the same session again, a parent chat", again is not None and again["parentChat"] is True, summary(s))
+    out = ended(thread_tool(sid, "list"))
+    check("with its thread and last report", "Look around" in out and "last report: Looked." in out, out)
+    check("and its notes", "Ship on Friday." in ended(thread_tool(sid, "notes")))
+    settle()
+    os.remove(thread_file(sid, "notes.md"))
+    cmd("threadCommand")
+    close_extra_sessions()
+    os.remove(os.path.join(folder, "p-1.jsonl"))
+    cmd("chats", directory=CHATS)
+    wait_for(lambda s: s["sidebarWidth"] == 0, "the sidebar to go")
 
 
 # --- teardown ----------------------------------------------------------------------------

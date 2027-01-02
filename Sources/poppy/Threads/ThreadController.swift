@@ -16,6 +16,8 @@ final class ThreadController {
     static let maxThreads = 8
     static let maxText = 100_000
     static let maxReport = 20_000
+    /// Under the 10,000 characters at which Claude Code cuts a hook's output.
+    static let maxNotes = 8_000
     /// A thread that hasn't taken its task by now is probably asking something no hook reports.
     static let startTimeout: TimeInterval = 90
 
@@ -53,6 +55,9 @@ final class ThreadController {
             return
         case "list":
             answer(url, .init(ok: true, message: threads.isEmpty ? "no threads" : threads.map(Self.listing).joined(separator: "\n")))
+            return
+        case "notes", "save-notes":
+            notes(request, of: chat, url)
             return
         default: break
         }
@@ -92,6 +97,33 @@ final class ThreadController {
             answer(url, .init(ok: true, message: "Closed \"\(name)\". Its branch and folder are removed only if everything in them is merged."))
         default:
             answer(url, .init(ok: false, message: "unknown request"))
+        }
+    }
+
+    /// A parent chat's notes: what it has to know after its conversation was compacted or
+    /// cleared. Claude gets them back from the SessionStart hook.
+    private func notes(_ request: ThreadRequest, of chat: TerminalSession, _ url: URL) {
+        guard chat.isParentChat else {
+            answer(url, .init(ok: false, message: "only a parent chat has notes"))
+            return
+        }
+        guard request.op == "save-notes" else {
+            let text = (try? String(contentsOf: chat.notesFile, encoding: .utf8)) ?? ""
+            answer(url, .init(ok: true, message: text.isEmpty ? "no notes yet" : text))
+            return
+        }
+        let text = request.text ?? ""
+        guard !text.isEmpty, text.count <= Self.maxNotes else {
+            answer(url, .init(ok: false, message: "not saved: the notes are \(text.count) characters, and can be 1 to \(Self.maxNotes). "
+                              + "Drop what's finished or no longer matters."))
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(at: TerminalSession.threadDirectory, withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: chat.notesFile, options: .atomic)
+            answer(url, .init(ok: true, message: "Notes saved."))
+        } catch {
+            answer(url, .init(ok: false, message: "the notes couldn't be saved: \(error.localizedDescription)"))
         }
     }
 
@@ -152,8 +184,9 @@ final class ThreadController {
         } ?? "You share your folder with that chat, and maybe other threads: change files only if the task asks for it."
         return """
         You're a thread: another Claude Code chat started you for the one task below. \(place) \
-        Your last message goes back to that chat as your report, so end with what you did, what you checked, and anything \
-        left open or for the user to decide.
+        Your last message goes back to that chat as your report, so end with what you did, what you checked and how it went \
+        (tests, CI), the decisions that matter later, and anything left open or for the user to decide. Keep it short: no \
+        diffs or long output, the chat gets the list of changed files with it.
 
         Task:
         \(text)
@@ -235,7 +268,10 @@ final class ThreadController {
 
     private func report(_ thread: TerminalSession) async -> String {
         let worktree = thread.worktree
-        let text = thread.stopReport?.message ?? "(no report yet)"  // before the next turn replaces it
+        let text = thread.stopReport?.message ?? thread.savedReport.map {  // before the next turn replaces it
+            "(Its last report from before its agent restarted. A turn that was running then was cut off: `send` it a message "
+                + "to go on.)\n\n" + $0.message
+        } ?? "(no report yet)"
         let summary = await Task.detached { worktree?.summary }.value
         let cut = text.count > Self.maxReport ? String(text.prefix(Self.maxReport)) + "\n[cut; the rest is in the thread]" : text
         return (["Thread \(Self.shortID(thread)) \"\(thread.name)\":", summary].compactMap { $0 } + ["", cut]).joined(separator: "\n")
@@ -243,6 +279,7 @@ final class ThreadController {
 
     /// The thread's row was closed: its worktree goes too if that loses nothing.
     func closed(_ thread: TerminalSession) {
+        if thread.parentID != nil { thread.removeThreadFiles() }
         guard let worktree = thread.worktree else { return }
         Task.detached {
             try? await Task.sleep(for: .seconds(2))  // its agent is still leaving the folder
@@ -280,9 +317,11 @@ final class ThreadController {
 
     /// A thread in `list`: enough to tell whether new work belongs to it.
     private static func listing(_ thread: TerminalSession) -> String {
-        var lines = ["\(shortID(thread))  \(describe(thread))  \(thread.name)" + (thread.branch.map { "  (\($0))" } ?? "")]
+        let compactions = thread.compactions
+        var lines = ["\(shortID(thread))  \(describe(thread))  \(thread.name)" + (thread.branch.map { "  (\($0))" } ?? "")
+            + (compactions > 0 ? "  compacted \(compactions)x" : "")]
         if let task = thread.threadTask { lines.append("      task: \(task)") }
-        if let report = thread.stopReport?.message { lines.append("      last report: \(excerpt(report))") }
+        if let report = thread.savedReport?.message { lines.append("      last report: \(excerpt(report))") }
         return lines.joined(separator: "\n")
     }
 
@@ -328,23 +367,42 @@ final class ThreadController {
         - Don't do the work yourself. Every change to files, however small, every build or test run, and every review or \
         investigation that takes more than that short look goes to a thread. If a look turns out not to be enough, stop and \
         hand it over. Planning, and checking and merging finished work, are yours.
-        - Reuse threads. Work on a subject a thread has already worked on goes to that thread with `send`, even if the user \
-        doesn't name it: fixes, changes of mind, tests for its work, acting on what it found, digging further. That thread \
-        knows the subject best. Pass on what the user said, plus anything from this chat it hasn't seen, including what you \
-        answered yourself. A busy thread can be sent to as well; it takes the message when it's done.
-        - Before every `start`, compare the request with your threads (run `list` unless you're sure of them). Start a new \
-        one only for a subject none of them has. A request with several subjects is split the same way: each part to its \
-        own existing thread, or a new one. Don't split a single subject over several threads.
+        - Reuse a thread while its work is open. Until its branch is merged, work on its subject goes to it with `send`, even \
+        if the user doesn't name it: fixes, changes of mind, tests for its work, acting on what it found. Pass on what the \
+        user said, plus anything from this chat it hasn't seen, including what you answered yourself. A busy thread can be \
+        sent to as well; it takes the message when it's done.
+        - Then retire it. Long threads get slow, costly and forgetful. Once its work is merged or done with, or `list` shows \
+        it was compacted 2 times or more, give further work on its subject to a new thread. Put a handoff in the task: what \
+        was done, the decisions and why, the files that matter, what's left. If its branch isn't merged, have the new thread \
+        start by merging that branch into its own. Close a thread once its work is merged, or handed over and the new thread \
+        has that branch.
+        - Before every `start`, compare the request with your threads (run `list` unless you're sure of them). A request \
+        with several subjects is split: each part to the thread with that work open, or a new one. Don't split a single \
+        subject over several threads, or give a thread a new subject.
+        - Keep notes: this chat gets compacted too, and the user may clear it. `notes --save` replaces your notes (at most \
+        \(maxNotes) characters), and you get them back after that. Save them when something changes that you'd need to go on \
+        without this conversation: the goal, the user's decisions and preferences with the reasons, what each thread is for \
+        and where it stands, what's merged, what's open or waiting on the user. Rewrite them whole, and drop what's \
+        finished. Don't put passwords or keys in them.
         - Give threads a worktree even if they only read at first, so the same thread can make changes later. Use `--here` \
         only when the subject is the uncommitted changes in this folder. If such a thread's subject then needs changes to \
         committed files, start one with a worktree and put the findings in its task.
-        - If a thread's branch was merged and the project has moved on, tell it to update its branch before more work.
         - Say which thread you gave something to.
         - If the request is unclear in a way that changes the task, ask before starting.
         - After starting threads, say in a line or two what each is doing and end your turn, so the user can go on talking \
-        to you. When one reports, check its branch, tell the user the outcome and what they need to decide, and offer to \
-        merge it (not to close it).
+        to you. When one reports, check it, tell the user the outcome and what they need to decide, and offer to merge it.
+        - Check lightly, since what you read fills this chat: the report, its list of changed files, and the result of its \
+        tests or CI. Open the diff only of files where something looks wrong, risky or unexplained; for a full review, ask \
+        a thread.
         """
+
+    private static func notesUsage(_ tool: String) -> String {
+        """
+        \(tool) notes --save <<'EOF'   (not in the background; without --save it prints them)
+        the notes
+        EOF
+        """
+    }
 
     static func instructions(tool: String, parent: Bool = false) -> String {
         """
@@ -356,15 +414,14 @@ final class ThreadController {
         the task
         EOF
         \(tool) send <id> <<'EOF'   (a follow-up to a thread that reported)
-        \(tool) wait <id>   |   \(tool) list   |   \(tool) close <id>
+        \(tool) wait <id>   |   \(tool) list   |   \(tool) close <id>\(parent ? "\n" + notesUsage(tool) : "")
 
         - A thread sees nothing of this chat: write the task so it stands alone, with files, constraints and how to check it.
         - Each thread gets its own git worktree and branch from the last commit; uncommitted changes aren't in it. \
         `start --here "title"` works in this folder instead\(parent ? "" : ", for read-only tasks").
         - Give threads tasks that don't touch the same files.
-        - When one reports, look at its branch before relying on it, and tell the user the outcome. Don't merge unless they \
-        ask. \(parent ? "Keep finished threads open, also after a merge, so they can be reused; close one only if the user asks, or to "
-            + "make room at the limit of \(maxThreads)." : "Close threads whose work is merged or not needed.")
+        - \(parent ? "" : "When one reports, look at its branch before relying on it, and tell the user the outcome. ")\
+        Don't merge unless they ask. Close threads whose work is merged or not needed; there can be \(maxThreads).
         - Threads ask the user for permissions in their own terminal; Poppy marks those orange.
 
         """

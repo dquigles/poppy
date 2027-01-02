@@ -370,6 +370,8 @@ nonisolated struct PanelState: Codable, Sendable {
     var collapsedFolders: [String]?
     /// Conversations of parent chats, so a past one reopens as one (DESIGN §9.19).
     var parentChats: [String]?
+    /// Their sessions' ids by conversation, so a reopened one finds its threads and notes.
+    var parentSessions: [String: String]?
 
     static func load() -> PanelState {
         guard let data = try? Data(contentsOf: ConfigPaths.state) else { return PanelState() }

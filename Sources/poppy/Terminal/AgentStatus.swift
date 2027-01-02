@@ -36,10 +36,19 @@ nonisolated enum StatusHooks {
 
     /// Claude's Stop hook: "done", and in a thread its input first (it has the last message,
     /// DESIGN §9.19), so the report is there when "done" is.
-    static let stopCommand = #"[ -f "$POPPY_STATUS_FILE" ] || exit 0; [ -n "$POPPY_THREAD" ] && cat > "$POPPY_STATUS_FILE.report"; printf %s done > "$POPPY_STATUS_FILE"; exit 0"#
+    static let stopCommand = #"[ -f "$POPPY_STATUS_FILE" ] || exit 0; [ -n "$POPPY_THREAD" ] && cat > "$POPPY_THREAD.report"; printf %s done > "$POPPY_STATUS_FILE"; exit 0"#
 
     /// Claude's SessionStart hook: its output is context for Claude (DESIGN §9.19).
     static let threadsCommand = #"[ -n "$POPPY_THREADS" ] && cat "$POPPY_THREADS"; exit 0"#
+
+    /// The same for a parent chat's notes. A hook of its own: Claude Code cuts each hook's
+    /// output at 10,000 characters.
+    static let notesCommand = #"[ -s "$POPPY_NOTES" ] && { echo "Your notes, as you last saved them in this parent chat:"; echo; cat "$POPPY_NOTES"; }; exit 0"#
+
+    /// How often a thread's conversation was compacted: one character each in
+    /// `$POPPY_THREAD.compactions`, removed when a new conversation starts.
+    static let compactedCommand = #"[ -n "$POPPY_THREAD" ] && printf x >> "$POPPY_THREAD.compactions"; exit 0"#
+    static let newConversationCommand = #"[ -n "$POPPY_THREAD" ] && rm -f "$POPPY_THREAD.compactions"; exit 0"#
 
     /// Marker of the conversation entry in shared config files (Codex).
     static let conversationMarker = "POPPY_STATUS_FILE.conversation"
@@ -168,7 +177,10 @@ nonisolated enum StatusHooks {
             // Not "compact": SessionStart also fires after auto-compaction, mid-turn.
             "SessionStart": [entry("startup|resume|clear", .idle),
                              ["matcher": "startup|resume|clear|compact|fork",
-                              "hooks": [["type": "command", "command": threadsCommand]]]],
+                              "hooks": [["type": "command", "command": threadsCommand],
+                                        ["type": "command", "command": notesCommand]]],
+                             ["matcher": "compact", "hooks": [["type": "command", "command": compactedCommand]]],
+                             ["matcher": "startup|clear", "hooks": [["type": "command", "command": newConversationCommand]]]],
             "UserPromptSubmit": [prompt],
             "PreToolUse": [entry(".*", .working)],
             "PostToolUse": [entry(".*", .working)],
